@@ -158,7 +158,8 @@ RISK_EK_ONAY_SAYISI = _env_int("RISK_EK_ONAY_SAYISI", 1, 1, 5)
 RISK_YENI_HESAP_TUTAR = Decimal(os.environ.get("RISK_YENI_HESAP_TUTAR", "5000"))
 
 # ML risk katmani (banka/ml_golge.py). "kapali" (varsayilan) ya da "golge": skor hesaplanip islemle birlikte kaydedilir, KARARI DEGISTIRMEZ.
-ML_RISK_MODU = os.environ.get("ML_RISK_MODU", "kapali").strip().lower()
+ML_RISK_MODU_GIRILEN = os.environ.get("ML_RISK_MODU", "").strip().lower()      # banka/checks.py yazım hatasını uyarır
+ML_RISK_MODU = ML_RISK_MODU_GIRILEN or "kapali"
 if ML_RISK_MODU not in ("kapali", "golge"):
     ML_RISK_MODU = "kapali"
 ML_RISK_MODEL_YOLU = os.environ.get("ML_RISK_MODEL_YOLU") or str(BASE_DIR / "ml_risk_model.json")
