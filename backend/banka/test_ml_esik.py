@@ -113,6 +113,20 @@ class EsikKomutuTestleri(Yardimci, TestCase):
             with self.assertRaises(CommandError):
                 self.calistir(*arg)
 
+    def test_kayma_hata_secenegi_kayma_varsa_hata_verir_yoksa_vermez(self):
+        for _ in range(60):
+            self.islem(0, 99)                                        # hepsi uç puan: beklenenin çok üstünde
+        with self.assertRaises(CommandError) as h:
+            self.calistir("--kayma-hata")
+        self.assertIn("beklenenin çok üstünde", str(h.exception))
+        self.calistir()                                              # seçenek yoksa yalnızca rapor, hata yok
+
+    def test_kayma_hata_secenegi_saglikli_veride_ve_bos_veride_hata_vermez(self):
+        self.calistir("--kayma-hata")                                # veri yok
+        for p in range(1, 101):
+            self.islem(0, p)                                         # düzgün dağılım: gözlenen ≈ beklenen
+        self.assertIn("100 skorlanan", self.calistir("--kayma-hata"))
+
     def test_hicbir_sey_degismez(self):
         i = self.islem(0, 90)
         once = Islem.objects.filter(id=i.id).values("ml_puan", "risk_skoru", "durum").get()

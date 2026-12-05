@@ -2,6 +2,7 @@
 
   python manage.py ml_risk_esik                  son 7 gün, hedef işaret oranı %2
   python manage.py ml_risk_esik --gun 30 --hedef 0.01
+  python manage.py ml_risk_esik --kayma-hata     raporu yazar, eğitim verisinden kayma görürse sıfır olmayan çıkış kodu verir (zamanlanmış kontrol için)
 
 ETİKET YOKTUR: rapor tespit başarısını değil, bir eşiğin kaç alarm üreteceğini ve modelin bu veriye uyup uymadığını gösterir
 (banka/ml_risk/kalibrasyon.py). Önerilen değeri ML_RISK_ISARET_PUANI ile elle ayarlarsın; panelin "işaretledi" eşiği budur ve işlem kararına girmez.
@@ -21,6 +22,8 @@ class Command(BaseCommand):
 
     def add_arguments(self, p):
         p.add_argument("--gun", type=int, default=7, help="Son kaç günün işlemleri (varsayılan 7)")
+        p.add_argument("--kayma-hata", action="store_true", dest="kayma_hata",
+                       help="Kayma uyarısı varsa rapordan sonra hata ile çık (çıkış kodu 1)")
         p.add_argument("--hedef", type=float, default=0.02, help="İstenen en yüksek işaret oranı, 0-1 (varsayılan 0.02)")
 
     def handle(self, *args, **o):
@@ -51,3 +54,5 @@ class Command(BaseCommand):
         for u in s["uyarilar"]:
             self.stdout.write(f"UYARI: {u}")
         self.stdout.write("Not: etiket olmadığı için bu rapor alarm hacmini ve veri kaymasını gösterir; yakalama başarısını göstermez.")
+        if o["kayma_hata"] and any(a["kayma"] for a in s["adaylar"]):
+            raise CommandError("Gözlenen alarm oranı beklenenin çok üstünde: model bu trafiğe uymuyor olabilir, yeniden eğitmeyi düşün")
