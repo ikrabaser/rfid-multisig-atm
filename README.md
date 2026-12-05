@@ -483,6 +483,7 @@ python manage.py ml_risk_esik --gun 14 --hedef 0.01
 python manage.py ml_risk_esik --kayma-hata # kayma uyarısı varsa çıkış kodu 1 (zamanlanmış kontrol için)
 python manage.py ml_risk_durum             # mod, model mührü, kaynak, model yaşı, son 7 günün sayıları
 python manage.py ml_risk_durum --katı      # gölge mod açıkken model kullanılamıyorsa çıkış kodu 1
+python manage.py ml_risk_durum --json      # aynı bilgi JSON (izleme betiği için; işlem satırı ve gerekçe içermez)
 $env:ML_RISK_MODU = "golge"; python manage.py runserver
 ```
 
@@ -515,6 +516,10 @@ eşleşmesi, eğitim kaynağı, modelin kaç gün önce eğitildiği, o günden 
 Model 30 günden eskiyse (`ML_ESKI_GUN`) komut ve panel "yeniden eğitmeyi düşün" ipucu verir; bu bir hatırlatmadır, model yine de
 çalışır ve hiçbir karar değişmez. Yeniden eğitmeden önce `ml_risk_egit --kaynak veritabani --kuru` ile kaç olayla ve hangi özellik
 dağılımıyla eğitileceğine bakılabilir (model dosyası ve zincir kaydı yazılmaz).
+
+**Ayar denetimi.** `manage.py check` (ve `runserver`) iki ML ayarını uyarır, hiçbir şeyi değiştirmez: `banka.W001` — `ML_RISK_MODU`
+tanınmayan bir değerdi (örn. `gölge`, `golgee`) ve sessizce `kapali` sayıldığı için ML hiç çalışmıyor; `banka.W002` — gölge mod açık
+ama model dosyası yok, skorlar boş kalacak (`ml_risk_egit` ile oluştur).
 
 **Command Center'da kural ve ML.** Panelin "Kural ve ML risk skoru" bölümü (menüde "Risk (ML)") son 7 günün skorlanan çekme ve
 havalelerini 2×2 sayar: ikisi de işaretledi, yalnız ML, yalnız kural, hiçbiri. Aşağıda "kuralın geçirdiği, ML'nin işaretlediği"
