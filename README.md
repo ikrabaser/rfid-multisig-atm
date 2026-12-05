@@ -475,10 +475,14 @@ Varsayılan `kapali`dır; hiçbir şey hesaplanmaz.
 cd backend
 python manage.py ml_risk_egit              # sentetik veriyle eğitir, ml_risk_model.json yazar, mührü zincire kaydeder
 python manage.py ml_risk_egit --dogrula    # dosya mührü + zincirdeki son eğitim kaydı eşleşiyor mu?
+python manage.py ml_risk_egit --kaynak veritabani --kuru       # hiçbir şey yazmadan: kaç olay çıkar, yeterli mi, özellik dağılımı
 python manage.py ml_risk_egit --kaynak veritabani              # gerçek geçmişten eğitir (uygulanmış çekme/havale)
 python manage.py ml_risk_egit --kaynak veritabani --gun 60 --en-az 1000
 python manage.py ml_risk_esik              # gölge skorlardan alarm hacmi ve eşik raporu (salt okunur)
 python manage.py ml_risk_esik --gun 14 --hedef 0.01
+python manage.py ml_risk_esik --kayma-hata # kayma uyarısı varsa çıkış kodu 1 (zamanlanmış kontrol için)
+python manage.py ml_risk_durum             # mod, model mührü, kaynak, model yaşı, son 7 günün sayıları
+python manage.py ml_risk_durum --katı      # gölge mod açıkken model kullanılamıyorsa çıkış kodu 1
 $env:ML_RISK_MODU = "golge"; python manage.py runserver
 ```
 
@@ -505,6 +509,12 @@ sayısı ve oranı, beklenen oran, kuralla çakışma ve "yalnız ML" sayısı. 
 `ML_RISK_ISARET_PUANI=N` olarak önerilir. Puan, eğitim skorlarının yüzdeliği olduğu için eşik e iken beklenen işaretlenme oranı
 yaklaşık `(100,5 − e)/100`'dür; gözlenen oran bunun 3 katını aşar (ve en az 5 işlem işaretlenmişse) komut "kayma" uyarısı verir, yani
 gerçek trafik eğitim verisinden farklılaşmıştır ve yeniden eğitim gerekebilir. Komut hiçbir şeyi değiştirmez; eşiği elle ayarlarsın.
+
+**Durum ve eskime.** `ml_risk_durum` panelin ML bölümünün komut satırı karşılığıdır (salt okunur): mod, model mührünün zincirle
+eşleşmesi, eğitim kaynağı, modelin kaç gün önce eğitildiği, o günden beri kaç işlemin skorlandığı ve son 7 günün kural/ML sayıları.
+Model 30 günden eskiyse (`ML_ESKI_GUN`) komut ve panel "yeniden eğitmeyi düşün" ipucu verir; bu bir hatırlatmadır, model yine de
+çalışır ve hiçbir karar değişmez. Yeniden eğitmeden önce `ml_risk_egit --kaynak veritabani --kuru` ile kaç olayla ve hangi özellik
+dağılımıyla eğitileceğine bakılabilir (model dosyası ve zincir kaydı yazılmaz).
 
 **Command Center'da kural ve ML.** Panelin "Kural ve ML risk skoru" bölümü (menüde "Risk (ML)") son 7 günün skorlanan çekme ve
 havalelerini 2×2 sayar: ikisi de işaretledi, yalnız ML, yalnız kural, hiçbiri. Aşağıda "kuralın geçirdiği, ML'nin işaretlediği"
