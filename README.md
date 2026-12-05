@@ -475,6 +475,10 @@ Varsayılan `kapali`dır; hiçbir şey hesaplanmaz.
 cd backend
 python manage.py ml_risk_egit              # sentetik veriyle eğitir, ml_risk_model.json yazar, mührü zincire kaydeder
 python manage.py ml_risk_egit --dogrula    # dosya mührü + zincirdeki son eğitim kaydı eşleşiyor mu?
+python manage.py ml_risk_egit --kaynak veritabani              # gerçek geçmişten eğitir (uygulanmış çekme/havale)
+python manage.py ml_risk_egit --kaynak veritabani --gun 60 --en-az 1000
+python manage.py ml_risk_esik              # gölge skorlardan alarm hacmi ve eşik raporu (salt okunur)
+python manage.py ml_risk_esik --gun 14 --hedef 0.01
 $env:ML_RISK_MODU = "golge"; python manage.py runserver
 ```
 
@@ -485,6 +489,23 @@ $env:ML_RISK_MODU = "golge"; python manage.py runserver
   zincir bunu yakalar (yeniden eğitim zincire yeni kayıt açar).
 - **Kapsam:** yalnızca çekme ve havale skorlanır. Kural motoru işlemi reddederse (RED/BLOKE) işlem satırı oluşmadığı için ML skoru
   da kaydedilmez; karşılaştırma uygulanan ve ek onaya giden işlemler üzerindendir.
+**Gerçek geçmişle yeniden eğitim (`--kaynak veritabani`).** Model, sentetik müşteriler yerine veritabanındaki uygulanmış çekme ve
+havalelerle eğitilir. Her olay için canlı skorlamayla **aynı** özellik hesabı kullanılır (aynı pencereler: son 90 gün, en çok 300 olay;
+işlem öncesi bakiye, hesap defterindeki BORÇ satırından `bakiye_sonrasi + tutar` olarak bulunur; yanlış PIN sayısı `pin_hatali`
+günlüklerinden, olaydan önceki 30 dakika içinde kart başına sayılır). Eğitim ile canlı skorlamanın aynı vektörü ürettiği bir testle
+korunur (sapma olursa test kırılır). Defter satırı olmayan olaylar atlanır ve sayılır; `--en-az` (varsayılan 500) altında yeterli
+geçmiş yoksa komut model yazmadan "Yeterli geçmiş yok" diyerek durur. `--gun N` yalnızca eğitime giren olayları son N güne
+sınırlar, özellikler için geçmişin tamamı kullanılır. Eğitimin kaynağı (`kaynak`, `olay_sayisi`) hash zincirindeki `ml_model_egitildi`
+kaydına yazılır; Command Center "eğitim: veritabanı geçmişi (N olay)" satırını dosyadan değil **zincir kaydından** okur, yani model
+dosyasındaki bilgi elle değiştirilse bile panel yanıltılamaz.
+
+**Eşik kalibrasyonu (`ml_risk_esik`).** Gölge modda biriken skorlar üzerinden hangi `ML_RISK_ISARET_PUANI` değerinin kaç alarm
+üreteceğini gösterir: ML puanı yüzdelikleri (p50/p90/p95/p99/maks.), her aday eşik (80, 90, 95, 98, 99, 100) için işaretlenen işlem
+sayısı ve oranı, beklenen oran, kuralla çakışma ve "yalnız ML" sayısı. `--hedef` (varsayılan 0,02) altında kalan en küçük eşik
+`ML_RISK_ISARET_PUANI=N` olarak önerilir. Puan, eğitim skorlarının yüzdeliği olduğu için eşik e iken beklenen işaretlenme oranı
+yaklaşık `(100,5 − e)/100`'dür; gözlenen oran bunun 3 katını aşar (ve en az 5 işlem işaretlenmişse) komut "kayma" uyarısı verir, yani
+gerçek trafik eğitim verisinden farklılaşmıştır ve yeniden eğitim gerekebilir. Komut hiçbir şeyi değiştirmez; eşiği elle ayarlarsın.
+
 **Command Center'da kural ve ML.** Panelin "Kural ve ML risk skoru" bölümü (menüde "Risk (ML)") son 7 günün skorlanan çekme ve
 havalelerini 2×2 sayar: ikisi de işaretledi, yalnız ML, yalnız kural, hiçbiri. Aşağıda "kuralın geçirdiği, ML'nin işaretlediği"
 işlemler gerekçesiyle ve son skorlanan işlemler listelenir; fare ile gerekçenin tamamı görünür. "İşaretledi" eşikleri: kural için
@@ -514,6 +535,13 @@ yüksektir; bu bir başarı ölçüsü değil, panelin nasıl okunacağının ö
   "anormal" saymaz, ama yakalamaz da).
 - Model müşteri başına değil, tüm müşteriler üzerinde tek eğitilir; müşteriye özgü alışkanlık özelliklerle (medyan tutar, tipik saat) girer.
 - `model.json` mührü bozulmayı (zehirleme, el değişimi) yakalar, modelin doğru olduğunu garanti etmez.
+- **Etiket yok:** veritabanından eğitirken geçmişteki her olay "normal" sayılır; içinde gizli dolandırıcılık varsa model onu da normal
+  öğrenir. Kalibrasyon raporu da doğru/yanlış alarmı değil yalnızca alarm **hacmini** ve eğitim dağılımından kaymayı gösterir; "bu eşik
+  dolandırıcılığı şu kadar yakalar" denemez. Kayma uyarısı tek yönlüdür (çok fazla alarmı yakalar, çok az alarmı yakalamaz).
+- Demo ve simülasyon trafiği iki üç düzenli müşteriden oluşur; bunlarla eğitilen model küçük veride fazla hoşgörülü çıkar (denemede
+  103 olayla eğitilen modelin sonraki 108 olayda en yüksek puanı 86 oldu, ≥90 eşiğinde %0 işaretlenme, beklenen %10,5). Bu bir
+  kalite ölçüsü değil, aracın küçük veride nasıl davrandığının örneğidir; gerçek müşteri verisiyle yeniden eğitim ve eşik seçimi
+  hâlâ yapılmadı.
 
 ## HTTPS (PIN trafiği)
 
@@ -1420,5 +1448,5 @@ aynı idempotency anahtarıyla en fazla 2 kez yeniden dener. Tutar kuruş içere
 2. Elle ters kayıt (dört göz ile).
 3. İmzalı kartın gerçek donanımda çalışması: PN532 okuyucu + NTAG 424 DNA ve Arduino tarafında SDM okuma.
 4. Çevrimdışı "stand-in" mod: sunucu, terminale kısa ömürlü ve imzalı küçük bir limit verir (tasarım taslağı "Çevrimdışı davranış" bölümünde).
-5. Yeterli gölge veri birikince ML'yi gerçek müşteri verisiyle yeniden eğitmek, eşiği ayarlamak ve ancak ondan sonra (ayrı, onaylı bir adımla) ML'yi karara katmayı değerlendirmek.
+5. Yeniden eğitim (`ml_risk_egit --kaynak veritabani`) ve eşik raporu (`ml_risk_esik`) araç olarak hazır; yeterli gerçek gölge veri birikince bunları çalıştırıp eşiği seçmek ve ancak ondan sonra (ayrı, onaylı bir adımla) ML'yi karara katmayı değerlendirmek.
 6. Müşteriye işlem bildirimi (SMS) ve ön provizyon (hold).
