@@ -178,6 +178,29 @@ class EgitimKomutuVeritabaniTestleri(_DbTabani):
         with self.assertRaises(CommandError):
             self.calistir("--kaynak", "veritabani", "--gun", "5", "--en-az", "1")     # son 5 günde olay yok
 
+    def test_kuru_calistirma_hicbir_sey_yazmaz_ama_ozet_verir(self):
+        self.veri_ekle(12)
+        once = LogKaydi.objects.count()
+        cikti = self.calistir("--kaynak", "veritabani", "--kuru", "--en-az", "10")
+        self.assertIn("yazılan bir şey yok", cikti)
+        self.assertIn("12 eğitim olayı", cikti)
+        self.assertIn("yeterli", cikti)
+        self.assertIn("tutar_orani", cikti)
+        self.assertFalse(Path(self.yol).exists())
+        self.assertEqual(LogKaydi.objects.count(), once)
+
+    def test_kuru_calistirma_yetersiz_veriyi_hata_vermeden_bildirir(self):
+        self.veri_ekle(5)
+        cikti = self.calistir("--kaynak", "veritabani", "--kuru")      # varsayılan en az 500
+        self.assertIn("YETERSİZ", cikti)
+        self.assertFalse(Path(self.yol).exists())
+
+    def test_kuru_sentetik_de_dosya_yazmaz(self):
+        cikti = self.calistir("--kuru", "--musteri", "10")
+        self.assertIn("sentetik müşteriler", cikti)
+        self.assertFalse(Path(self.yol).exists())
+        self.assertEqual(LogKaydi.objects.filter(olay_turu=ml_golge.EGITIM_OLAYI).count(), 0)
+
 
 class KaynakPanelTestleri(_DbTabani):
     def test_panel_verisi_egitim_kaynagini_zincirden_okur(self):

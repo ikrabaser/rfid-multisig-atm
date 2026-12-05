@@ -4,6 +4,7 @@
   python manage.py ml_risk_egit --kaynak veritabani          bu veritabanındaki uygulanmış çekme/havale geçmişinden eğit
   python manage.py ml_risk_egit --kaynak veritabani --gun 30 yalnızca son 30 günün işlemleri eğitim örneği olur
   python manage.py ml_risk_egit --dogrula                    dosya mührü + zincirdeki son eğitim kaydı eşleşiyor mu?
+  python manage.py ml_risk_egit --kaynak veritabani --kuru   hiçbir şey yazmadan: kaç olay çıkar, yeterli mi, özellikler nasıl dağılıyor
 
 Sonra sunucuyu ML_RISK_MODU=golge ile başlat. Dürüst sınırlar: sentetik model, gerçek müşteri davranışını bilmez. Veritabanı kaynağı ise
 yalnızca veritabanında ne varsa onu "normal" sayar: içinde saldırı ya da demo/simülasyon verisi varsa model onu da öğrenir, etiket yoktur.
@@ -22,6 +23,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, p):
         p.add_argument("--dogrula", action="store_true", help="Eğitmeden mevcut modeli doğrula")
+        p.add_argument("--kuru", action="store_true", help="Eğitme ve yazma; yalnızca veri hazırlığı özetini göster")
         p.add_argument("--yol", help="Model dosyası (varsayılan: ML_RISK_MODEL_YOLU)")
         p.add_argument("--kaynak", choices=("sentetik", "veritabani"), default="sentetik")
         p.add_argument("--gun", type=int, default=0, help="veritabani: yalnızca son N günün işlemleri eğitim örneği (0 = hepsi)")
@@ -44,6 +46,10 @@ class Command(BaseCommand):
         if o["kaynak"] == "veritabani":
             veri = ml_golge.veritabanindan_vektorler(gun=o["gun"] or None)
             X = veri["X"]
+            if o["kuru"]:
+                self._kuru_ozet(X, f"veritabanı: {veri['hesap']} hesap, {veri['atlanan']} olay defter satırı olmadığı için atlandı",
+                                o["en_az"])
+                return
             if len(X) < o["en_az"]:
                 raise CommandError(
                     f"Yeterli geçmiş yok: {len(X)} olay (en az {o['en_az']} gerekir; {veri['hesap']} hesap, {veri['atlanan']} olay defter satırı "
@@ -53,9 +59,24 @@ class Command(BaseCommand):
         else:
             egitim, _ = sentetik.veri_uret(tohum=o["tohum"], musteri=o["musteri"], test_gun=1, saldiri=1)
             X = [v for _, v, _ in degerlendir.ozellikleri_cikar(egitim)]
+            if o["kuru"]:
+                self._kuru_ozet(X, "sentetik müşteriler", 0)
+                return
             bilgi = {"kaynak": "sentetik", "olay_sayisi": len(X)}
             ad = f"{len(X)} sentetik normal olay"
         model = IsolationForest.egit(X, ozellikler.OZELLIK_KODLARI, agac_sayisi=o["agac"], tohum=o["tohum"])
         ml_golge.modeli_yaz(model, yol, bilgi)
         self.stdout.write(f"Model yazıldı: {yol}\n  {ad}, {o['agac']} ağaç, mühür {model.muhur()[:16]}… (zincire kaydedildi)")
         self.stdout.write("Gölge modu açmak için: ML_RISK_MODU=golge")
+
+    def _kuru_ozet(self, X, kaynak, en_az):
+        """Hiçbir şey yazmaz (model dosyası da, zincir kaydı da): eğitimin neye bakacağını önceden gösterir."""
+        self.stdout.write(f"Deneme çalıştırması, yazılan bir şey yok. Kaynak: {kaynak}.")
+        yeterli = len(X) >= en_az
+        self.stdout.write(f"  {len(X)} eğitim olayı" + (f" (en az {en_az} gerekir: " + ("yeterli" if yeterli else "YETERSİZ") + ")" if en_az else ""))
+        if not X:
+            return
+        self.stdout.write(f"  {'özellik':<18}{'en az':>10}{'medyan':>10}{'en çok':>10}")
+        for i, kod in enumerate(ozellikler.OZELLIK_KODLARI):
+            sutun = sorted(v[i] for v in X)
+            self.stdout.write(f"  {kod:<18}{sutun[0]:>10.2f}{sutun[len(sutun) // 2]:>10.2f}{sutun[-1]:>10.2f}")
