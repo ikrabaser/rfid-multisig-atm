@@ -49,7 +49,9 @@ def ml_karsilastirma():
     if model is None:
         sonuc.update(durum="model_yok", sebep=sebep)
         return sonuc
-    sonuc.update(durum="hazir", muhur=model.muhur()[:16])
+    bilgi = getattr(model, "egitim_bilgisi", {})
+    sonuc.update(durum="hazir", muhur=model.muhur()[:16], kaynak=bilgi.get("kaynak", "belirtilmemiş"),
+                 egitim_olay=bilgi.get("olay_sayisi"))
 
     pencere = timezone.now() - timedelta(days=ML_PENCERE_GUN)
     uygun = Islem.objects.filter(olusturma__gte=pencere, tur__in=[Islem.Tur.CEKME, Islem.Tur.HAVALE])

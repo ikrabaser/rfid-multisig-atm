@@ -502,7 +502,8 @@
     <p class="ml-meta">
       Son {{ ml.pencere_gun }} gün · {{ ml.sayim.toplam }} skorlanan / {{ ml.sayim.uygun }} çekme-havale ·
       işaret eşiği: kural ≥ {{ ml.kural_esik }}, ML ≥ {{ ml.ml_esik }} (eğitimdeki normal işlemlerin en uç yüzdesi) ·
-      model mührü <code>{{ ml.muhur }}</code>
+      model mührü <code>{{ ml.muhur }}</code> ·
+      eğitim: {% if ml.kaynak == 'veritabani' %}veritabanı geçmişi{% elif ml.kaynak == 'sentetik' %}sentetik veri{% else %}{{ ml.kaynak }}{% endif %}{% if ml.egitim_olay %} ({{ ml.egitim_olay }} olay){% endif %}
     </p>
 
     <div class="ml-subhead">KURALIN GEÇİRDİĞİ, ML'NİN İŞARETLEDİĞİ İŞLEMLER</div>
