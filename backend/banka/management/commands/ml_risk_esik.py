@@ -1,0 +1,53 @@
+"""Gölge modda biriken ML puanlarından işaret eşiği kalibrasyonu raporu (yalnızca okur, hiçbir şeyi değiştirmez).
+
+  python manage.py ml_risk_esik                  son 7 gün, hedef işaret oranı %2
+  python manage.py ml_risk_esik --gun 30 --hedef 0.01
+
+ETİKET YOKTUR: rapor tespit başarısını değil, bir eşiğin kaç alarm üreteceğini ve modelin bu veriye uyup uymadığını gösterir
+(banka/ml_risk/kalibrasyon.py). Önerilen değeri ML_RISK_ISARET_PUANI ile elle ayarlarsın; panelin "işaretledi" eşiği budur ve işlem kararına girmez.
+"""
+from datetime import timedelta
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
+
+from banka.ml_risk import kalibrasyon
+from banka.models import Islem
+
+
+class Command(BaseCommand):
+    help = "Gölge ML puanlarından işaret eşiği kalibrasyonu raporu"
+
+    def add_arguments(self, p):
+        p.add_argument("--gun", type=int, default=7, help="Son kaç günün işlemleri (varsayılan 7)")
+        p.add_argument("--hedef", type=float, default=0.02, help="İstenen en yüksek işaret oranı, 0-1 (varsayılan 0.02)")
+
+    def handle(self, *args, **o):
+        if o["gun"] < 1:
+            raise CommandError("--gun en az 1 olmalı")
+        if not 0 < o["hedef"] < 1:
+            raise CommandError("--hedef 0 ile 1 arasında olmalı (örn. 0.02 = %2)")
+        pencere = timezone.now() - timedelta(days=o["gun"])
+        satirlar = list(Islem.objects.filter(
+            ml_puan__isnull=False, olusturma__gte=pencere, tur__in=[Islem.Tur.CEKME, Islem.Tur.HAVALE],
+        ).values_list("ml_puan", "risk_skoru"))
+        if not satirlar:
+            self.stdout.write(f"Son {o['gun']} günde skorlanan işlem yok. Önce gölge modu aç (ML_RISK_MODU=golge) ve işlem biriktir.")
+            return
+        ml, kural = [a for a, _ in satirlar], [b for _, b in satirlar]
+        s = kalibrasyon.analiz(ml, kural, settings.RISK_EK_ONAY_ESIGI, hedef_oran=o["hedef"])
+        yz = s["yuzdelikler"]
+        self.stdout.write(f"Son {o['gun']} gün: {s['n']} skorlanan çekme/havale. ML puan yüzdelikleri: "
+                          + ", ".join(f"p{q}={yz[q]}" for q in (50, 90, 95, 99)) + f", en yüksek={yz[100]}")
+        self.stdout.write(f"Kural işaret eşiği: {settings.RISK_EK_ONAY_ESIGI}; şu anki ML işaret eşiği: {settings.ML_RISK_ISARET_PUANI}\n")
+        self.stdout.write(f"{'ML eşiği':>9}{'işaretli':>10}{'oran':>8}{'beklenen':>10}{'ikisi de':>10}{'yalnız ML':>11}")
+        for a in s["adaylar"]:
+            self.stdout.write(f"{a['esik']:>9}{a['isaretli']:>10}{a['oran']:>8.1%}{a['beklenen']:>10.1%}{a['ikisi']:>10}{a['yalniz_ml']:>11}"
+                              + ("   ← kayma?" if a["kayma"] else ""))
+        self.stdout.write("")
+        if s["oneri"] is not None:
+            self.stdout.write(f"Hedef işaret oranı {o['hedef']:.1%} için en küçük eşik: ML_RISK_ISARET_PUANI={s['oneri']}")
+        for u in s["uyarilar"]:
+            self.stdout.write(f"UYARI: {u}")
+        self.stdout.write("Not: etiket olmadığı için bu rapor alarm hacmini ve veri kaymasını gösterir; yakalama başarısını göstermez.")

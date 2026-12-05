@@ -1,0 +1,120 @@
+"""ML eşik kalibrasyonu: saf analiz (kalibrasyon.py) ve ml_risk_esik komutu."""
+import io
+from datetime import timedelta
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
+
+from .ml_risk import kalibrasyon
+from .models import Islem
+from .tests import Yardimci
+
+
+class KalibrasyonAnalizTestleri(SimpleTestCase):
+    def test_beklenen_oran_yuzdelik_tanimindan_gelir(self):
+        self.assertAlmostEqual(kalibrasyon.beklenen_oran(99), 0.015)
+        self.assertAlmostEqual(kalibrasyon.beklenen_oran(100), 0.005)
+        self.assertAlmostEqual(kalibrasyon.beklenen_oran(90), 0.105)
+        self.assertEqual(kalibrasyon.beklenen_oran(0), 1.0)                         # üst sınırlanır
+
+    def test_yuzdelik_en_yakin_sira(self):
+        sirali = list(range(1, 101))
+        self.assertEqual([kalibrasyon.yuzdelik(sirali, q) for q in (1, 50, 90, 99, 100)], [1, 50, 90, 99, 100])
+        self.assertEqual(kalibrasyon.yuzdelik([7], 50), 7)
+        with self.assertRaises(ValueError):
+            kalibrasyon.yuzdelik(sirali, 0)
+
+    def test_bos_veri(self):
+        s = kalibrasyon.analiz([], [], 40)
+        self.assertEqual((s["n"], s["adaylar"], s["oneri"], s["uyarilar"]), (0, [], None, []))
+
+    def test_uzunluk_uyumsuzlugu_reddedilir(self):
+        with self.assertRaises(ValueError):
+            kalibrasyon.analiz([1, 2], [1], 40)
+
+    def test_adaylarda_sayim_ve_kuralla_ortusme(self):
+        ml = [100, 100, 99, 95, 50, 10, 10, 10, 10, 10]
+        kural = [0, 50, 0, 0, 0, 0, 0, 0, 0, 0]
+        s = kalibrasyon.analiz(ml, kural, 40, esikler=(99, 95, 100))
+        a = {x["esik"]: x for x in s["adaylar"]}
+        self.assertEqual((a[100]["isaretli"], a[100]["ikisi"], a[100]["yalniz_ml"]), (2, 1, 1))
+        self.assertEqual((a[99]["isaretli"], a[99]["yalniz_ml"]), (3, 2))
+        self.assertEqual(a[95]["isaretli"], 4)
+        self.assertAlmostEqual(a[95]["oran"], 0.4)
+
+    def test_oneri_hedef_orani_asmayan_en_kucuk_esiktir(self):
+        ml = list(range(1, 101))                                                    # puan = sıra
+        s = kalibrasyon.analiz(ml, [0] * 100, 40, hedef_oran=0.05)
+        self.assertEqual(s["oneri"], 96)                                            # >=96: 5 işlem = %5
+        self.assertEqual(kalibrasyon.analiz(ml, [0] * 100, 40, hedef_oran=0.01)["oneri"], 100)
+
+    def test_hedefe_inilemiyorsa_oneri_yok_ve_uyari(self):
+        s = kalibrasyon.analiz([100] * 120, [0] * 120, 40, hedef_oran=0.02)
+        self.assertIsNone(s["oneri"])
+        self.assertTrue(any("100 puanda bile" in u for u in s["uyarilar"]))
+
+    def test_az_ornekte_guvenilmez_uyarisi(self):
+        s = kalibrasyon.analiz([1, 2, 3], [0, 0, 0], 40)
+        self.assertTrue(any("güvenilir değil" in u for u in s["uyarilar"]))
+        self.assertFalse(any("güvenilir değil" in u for u in kalibrasyon.analiz(list(range(1, 201)), [0] * 200, 40)["uyarilar"]))
+
+    def test_kayma_yalniz_yeterli_isaretli_ve_buyuk_oranda_uyarilir(self):
+        normal = list(range(1, 201))                                                # tekdüze: beklenene yakın
+        self.assertFalse(any(a["kayma"] for a in kalibrasyon.analiz([p // 2 + 1 for p in normal], [0] * 200, 40)["adaylar"]))
+        kaymis = [100] * 40 + [20] * 160                                            # %20'si 100: beklenen %0,5
+        s = kalibrasyon.analiz(kaymis, [0] * 200, 40, esikler=(99, 100))
+        self.assertTrue(all(a["kayma"] for a in s["adaylar"]))
+        self.assertTrue(any("kaymış" in u for u in s["uyarilar"]))
+        az = kalibrasyon.analiz([100] * 3 + [20] * 197, [0] * 200, 40, esikler=(100,))      # 3 işaretli: küçük örnek, kayma sayılmaz
+        self.assertFalse(az["adaylar"][0]["kayma"])
+
+
+@override_settings(MESAI_DISI_KURALI=False, RISK_MOTORU_AKTIF=True, RISK_EK_ONAY_ESIGI=40, ML_RISK_ISARET_PUANI=99)
+class EsikKomutuTestleri(Yardimci, TestCase):
+    def setUp(self):
+        self.hazirla()
+
+    def islem(self, kural, ml, tur="CEKME", gun_once=0):
+        i = Islem.objects.create(hesap=self.ali, tur=tur, tutar=100, baslatan_uid="a0a0a001", risk_skoru=kural, ml_puan=ml)
+        if gun_once:
+            Islem.objects.filter(id=i.id).update(olusturma=timezone.now() - timedelta(days=gun_once))
+        return i
+
+    def calistir(self, *arg):
+        cikti = io.StringIO()
+        call_command("ml_risk_esik", *arg, stdout=cikti)
+        return cikti.getvalue()
+
+    def test_veri_yokken_nazik_mesaj(self):
+        self.assertIn("skorlanan işlem yok", self.calistir())
+
+    def test_rapor_tablo_oneri_ve_not_icerir(self):
+        for p in range(1, 61):
+            self.islem(0, p)
+        self.islem(50, 100)
+        cikti = self.calistir("--hedef", "0.05")
+        self.assertIn("61 skorlanan çekme/havale", cikti)
+        self.assertIn("ML eşiği", cikti)
+        self.assertIn("ML_RISK_ISARET_PUANI=", cikti)
+        self.assertIn("etiket olmadığı için", cikti)
+        self.assertIn("UYARI: Yalnızca 61 skorlanan işlem", cikti)                  # 100'den az
+
+    def test_yalniz_secilen_gun_penceresi_ve_cekme_havale_kullanilir(self):
+        self.islem(0, 50)
+        self.islem(0, 50, tur="YATIRMA")
+        self.islem(0, 50, gun_once=20)
+        self.assertIn("1 skorlanan çekme/havale", self.calistir("--gun", "7"))
+        self.assertIn("2 skorlanan çekme/havale", self.calistir("--gun", "30"))
+
+    def test_hatali_secenekler_reddedilir(self):
+        for arg in (("--gun", "0"), ("--hedef", "0"), ("--hedef", "1.5")):
+            with self.assertRaises(CommandError):
+                self.calistir(*arg)
+
+    def test_hicbir_sey_degismez(self):
+        i = self.islem(0, 90)
+        once = Islem.objects.filter(id=i.id).values("ml_puan", "risk_skoru", "durum").get()
+        self.calistir()
+        self.assertEqual(Islem.objects.filter(id=i.id).values("ml_puan", "risk_skoru", "durum").get(), once)
