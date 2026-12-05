@@ -66,6 +66,12 @@ def modeli_yaz(model, yol=None, bilgi=None):
     return yol
 
 
+def son_egitim_zamani():
+    """Zincirdeki son `ml_model_egitildi` kaydının zamanı (yoksa None). Modelin yaşı için; doğrulama değildir."""
+    son = LogKaydi.objects.filter(olay_turu=EGITIM_OLAYI).order_by("-sira").first()
+    return son.zaman if son else None
+
+
 def modeli_yukle(yol=None):
     """(model, None) ya da (None, sebep). Dosya mührü ve zincirdeki son eğitim kaydı doğrulanır."""
     yol = str(yol or settings.ML_RISK_MODEL_YOLU)

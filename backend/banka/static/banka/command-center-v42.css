@@ -691,6 +691,7 @@ input:focus-visible, summary:focus-visible {
   color: var(--muted);
   font-size: 12px;
 }
+.ml-meta .ml-eski { color: var(--amber); }
 .ml-note code, .ml-meta code {
   font: 11px Consolas, monospace;
   background: #141b25;

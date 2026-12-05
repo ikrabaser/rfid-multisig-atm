@@ -17,6 +17,7 @@ from .models import ArizaVakasi, Hesap, Islem, Kaset, OnayTalebi, Terminal
 
 ML_PENCERE_GUN = 7
 ML_LISTE_SAYISI = 8
+ML_ESKI_GUN = 30                  # model bundan eskiyse "yeniden eğitmeyi düşün" ipucu verilir (karar değil, hatırlatma)
 
 
 def _ml_etiket(kural, ml):
@@ -52,6 +53,13 @@ def ml_karsilastirma():
     bilgi = getattr(model, "egitim_bilgisi", {})
     sonuc.update(durum="hazir", muhur=model.muhur()[:16], kaynak=bilgi.get("kaynak", "belirtilmemiş"),
                  egitim_olay=bilgi.get("olay_sayisi"))
+
+    egitim_zamani = ml_golge.son_egitim_zamani()
+    if egitim_zamani:
+        sonuc["egitim_yas_gun"] = max((timezone.now() - egitim_zamani).days, 0)
+        sonuc["egitimden_sonra"] = Islem.objects.filter(
+            olusturma__gte=egitim_zamani, tur__in=[Islem.Tur.CEKME, Islem.Tur.HAVALE], ml_puan__isnull=False).count()
+        sonuc["eski"] = sonuc["egitim_yas_gun"] > ML_ESKI_GUN
 
     pencere = timezone.now() - timedelta(days=ML_PENCERE_GUN)
     uygun = Islem.objects.filter(olusturma__gte=pencere, tur__in=[Islem.Tur.CEKME, Islem.Tur.HAVALE])

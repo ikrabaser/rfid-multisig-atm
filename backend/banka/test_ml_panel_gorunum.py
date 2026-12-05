@@ -87,3 +87,15 @@ class MlPanelGorunumTestleri(_MlTabani):
         r = self.panel()
         self.assertContains(r, 'class="danger-text"')
         self.assertContains(r, "zincirdeki son eğitim kaydıyla eşleşmiyor")
+
+    def test_taze_model_eski_uyarisi_gostermez_eski_model_gosterir(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import LogKaydi
+        self.golge()
+        self.assertNotContains(self.panel(), 'id="ml-eski"')
+        LogKaydi.objects.filter(olay_turu=ml_golge.EGITIM_OLAYI).update(zaman=timezone.now() - timedelta(days=45))
+        r = self.panel()
+        self.assertContains(r, 'id="ml-eski"')
+        self.assertContains(r, "45 gün önce")
+        self.assertContains(r, "yeniden eğitmeyi düşün")
