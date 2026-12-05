@@ -1,0 +1,43 @@
+"""ML risk katmanının durumunu tek ekranda gösterir (Command Center'daki bölümün komut satırı karşılığı). Salt okunur.
+
+  python manage.py ml_risk_durum
+  python manage.py ml_risk_durum --katı     model gölge modda kullanılamıyorsa sıfır olmayan çıkış kodu (betik/izleme için)
+
+Gösterilenler: mod, model mührü ve zincirle eşleşme, eğitim kaynağı, son 7 günün kural/ML sayıları.
+"""
+from django.core.management.base import BaseCommand, CommandError
+
+from banka import dashboard_data
+
+
+class Command(BaseCommand):
+    help = "ML risk katmanının durumunu gösterir (salt okunur)"
+
+    def add_arguments(self, p):
+        p.add_argument("--katı", "--kati", action="store_true", dest="kati",
+                       help="Gölge mod açıkken model kullanılamıyorsa hata ile çık")
+
+    def handle(self, *args, **o):
+        d = dashboard_data.ml_karsilastirma()
+        yaz = self.stdout.write
+        yaz(f"ML modu: {d['mod']}" + (" (hiçbir şey hesaplanmıyor)" if d["durum"] == "kapali" else ""))
+        yaz(f"Eşikler: kural ≥ {d['kural_esik']}, ML ≥ {d['ml_esik']}")
+        if d["durum"] == "kapali":
+            return
+        if d["durum"] == "model_yok":
+            yaz(f"Model KULLANILAMIYOR: {d['sebep']}")
+            yaz("Gölge skorlar boş kalır, işlemler etkilenmez. Düzeltmek için: python manage.py ml_risk_egit")
+            if o["kati"]:
+                raise CommandError("ML gölge modu açık ama model kullanılamıyor")
+            return
+        olay = f" ({d['egitim_olay']} olay)" if d.get("egitim_olay") is not None else ""
+        yaz(f"Model hazır: mühür {d['muhur']}…, zincirle eşleşiyor, eğitim kaynağı {d['kaynak']}{olay}")
+        if d.get("egitim_yas_gun") is not None:
+            yaz(f"Model {d['egitim_yas_gun']} gün önce eğitildi; o günden beri {d['egitimden_sonra']} işlem skorlandı."
+                + (" Eski: yeniden eğitmeyi düşün (ml_risk_egit --kaynak veritabani --kuru ile önce bak)." if d["eski"] else ""))
+        s = d["sayim"]
+        yaz(f"Son {d['pencere_gun']} gün: {s['uygun']} çekme/havale, {s['toplam']} tanesi ML ile skorlandı")
+        if s["toplam"]:
+            yaz(f"  ikisi de işaretledi {s['ikisi']}, yalnız ML {s['yalniz_ml']}, yalnız kural {s['yalniz_kural']}, hiçbiri {s['hicbiri']}")
+        else:
+            yaz("  Henüz skorlanan işlem yok; gölge mod açıkken çekme/havale oldukça dolar.")
