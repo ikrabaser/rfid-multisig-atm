@@ -2,9 +2,12 @@
 
   python manage.py ml_risk_durum
   python manage.py ml_risk_durum --katı     model gölge modda kullanılamıyorsa sıfır olmayan çıkış kodu (betik/izleme için)
+  python manage.py ml_risk_durum --json     aynı bilgi makine okunur JSON olarak (işlem satırları ve kişisel veri içermez)
 
 Gösterilenler: mod, model mührü ve zincirle eşleşme, eğitim kaynağı, son 7 günün kural/ML sayıları.
 """
+import json
+
 from django.core.management.base import BaseCommand, CommandError
 
 from banka import dashboard_data
@@ -17,8 +20,15 @@ class Command(BaseCommand):
         p.add_argument("--katı", "--kati", action="store_true", dest="kati",
                        help="Gölge mod açıkken model kullanılamıyorsa hata ile çık")
 
+        p.add_argument("--json", action="store_true", dest="json", help="Çıktıyı JSON olarak ver")
+
     def handle(self, *args, **o):
         d = dashboard_data.ml_karsilastirma()
+        if o["json"]:
+            self.stdout.write(json.dumps(self._json(d), ensure_ascii=False, sort_keys=True))
+            if o["kati"] and d["durum"] == "model_yok":
+                raise CommandError("ML gölge modu açık ama model kullanılamıyor")
+            return
         yaz = self.stdout.write
         yaz(f"ML modu: {d['mod']}" + (" (hiçbir şey hesaplanmıyor)" if d["durum"] == "kapali" else ""))
         yaz(f"Eşikler: kural ≥ {d['kural_esik']}, ML ≥ {d['ml_esik']}")
@@ -41,3 +51,13 @@ class Command(BaseCommand):
             yaz(f"  ikisi de işaretledi {s['ikisi']}, yalnız ML {s['yalniz_ml']}, yalnız kural {s['yalniz_kural']}, hiçbiri {s['hicbiri']}")
         else:
             yaz("  Henüz skorlanan işlem yok; gölge mod açıkken çekme/havale oldukça dolar.")
+
+    @staticmethod
+    def _json(d):
+        """Panel verisinden yalnızca sayısal/durum alanları: işlem satırları, hesap adları ve gerekçeler dışarı çıkmaz."""
+        anahtarlar = ("mod", "durum", "sebep", "kural_esik", "ml_esik", "pencere_gun", "muhur", "kaynak", "egitim_olay",
+                      "egitim_yas_gun", "egitimden_sonra", "eski")
+        cikti = {k: d[k] for k in anahtarlar if k in d}
+        if d.get("sayim"):
+            cikti["sayim"] = dict(d["sayim"])
+        return cikti

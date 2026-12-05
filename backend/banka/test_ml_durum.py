@@ -1,5 +1,6 @@
 """ml_risk_durum komutu: mod/model/sayım özeti ve --katı çıkış kodu."""
 import io
+import json
 import tempfile
 from pathlib import Path
 
@@ -79,3 +80,28 @@ class DurumKomutuTestleri(Yardimci, TestCase):
             eski = self.calistir()                                    # işlem eğitim tarihinden sonra, sayılır
         self.assertIn("Model 40 gün önce eğitildi; o günden beri 1 işlem skorlandı.", eski)
         self.assertIn("Eski: yeniden eğitmeyi düşün", eski)
+
+    def test_json_kapaliyken(self):
+        veri = json.loads(self.calistir("--json"))
+        self.assertEqual((veri["mod"], veri["durum"]), ("kapali", "kapali"))
+        self.assertNotIn("sayim", veri)
+
+    @override_settings(ML_RISK_MODU="golge", ML_RISK_ISARET_PUANI=90)
+    def test_json_hazirken_sayimlar_var_islem_satiri_yok(self):
+        ml_golge.modeli_yaz(kucuk_model(), self.yol, {"kaynak": "veritabani", "olay_sayisi": 7})
+        Islem.objects.create(hesap=self.ali, tur="CEKME", tutar=10, durum=Islem.Durum.UYGULANDI, baslatan_uid="a0a0a001",
+                             terminal="ATM-01", ml_puan=95, risk_skoru=0, ml_gerekce="gizli gerekçe metni")
+        with override_settings(ML_RISK_MODEL_YOLU=self.yol):
+            ham = self.calistir("--json")
+        veri = json.loads(ham)
+        self.assertEqual((veri["durum"], veri["kaynak"], veri["egitim_olay"], veri["ml_esik"]), ("hazir", "veritabani", 7, 90))
+        self.assertEqual(veri["sayim"]["yalniz_ml"], 1)
+        self.assertNotIn("gizli gerekçe", ham)
+        self.assertNotIn("yalniz_ml\": [", ham)
+
+    @override_settings(ML_RISK_MODU="golge")
+    def test_json_ile_kati_mod_model_yoksa_yine_hata_verir(self):
+        with override_settings(ML_RISK_MODEL_YOLU=self.yol):
+            self.assertEqual(json.loads(self.calistir("--json"))["durum"], "model_yok")
+            with self.assertRaises(CommandError):
+                self.calistir("--json", "--katı")
