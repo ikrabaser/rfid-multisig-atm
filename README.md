@@ -517,9 +517,12 @@ Model 30 günden eskiyse (`ML_ESKI_GUN`) komut ve panel "yeniden eğitmeyi düş
 çalışır ve hiçbir karar değişmez. Yeniden eğitmeden önce `ml_risk_egit --kaynak veritabani --kuru` ile kaç olayla ve hangi özellik
 dağılımıyla eğitileceğine bakılabilir (model dosyası ve zincir kaydı yazılmaz).
 
-**Ayar denetimi.** `manage.py check` (ve `runserver`) iki ML ayarını uyarır, hiçbir şeyi değiştirmez: `banka.W001` — `ML_RISK_MODU`
-tanınmayan bir değerdi (örn. `gölge`, `golgee`) ve sessizce `kapali` sayıldığı için ML hiç çalışmıyor; `banka.W002` — gölge mod açık
-ama model dosyası yok, skorlar boş kalacak (`ml_risk_egit` ile oluştur).
+**Ayar denetimi.** `manage.py check` (ve `runserver`) ayar hatalarını uyarır, hiçbir şeyi değiştirmez ve işlem kararına girmez:
+`banka.W001` — `ML_RISK_MODU` tanınmayan bir değerdi (örn. `gölge`, `golgee`) ve sessizce `kapali` sayıldığı için ML hiç çalışmıyor;
+`banka.W002` — gölge mod açık ama model dosyası yok, skorlar boş kalacak (`ml_risk_egit` ile oluştur); `banka.W003` — sayısal bir
+ortam değişkeni geçersizdi ya da izinli aralığın dışındaydı ve varsayılana dönüldü (örn. `GIRIS_MAKS_HATA=2` aralığın altında olduğu için
+5 kalır; önceden bu sessizce olurdu); `banka.W004` — risk eşikleri `EK_ONAY < RED < BLOKE` sırasında değil, bu durumda ara basamak
+hiç çalışmaz. Dokümandaki `manage.py` komutlarının ve `--seçenek`lerin gerçekten var olduğunu bir test denetler, böylece README koddan kopamaz.
 
 **Command Center'da kural ve ML.** Panelin "Kural ve ML risk skoru" bölümü (menüde "Risk (ML)") son 7 günün skorlanan çekme ve
 havalelerini 2×2 sayar: ikisi de işaretledi, yalnız ML, yalnız kural, hiçbiri. Aşağıda "kuralın geçirdiği, ML'nin işaretlediği"
