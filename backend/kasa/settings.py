@@ -10,13 +10,24 @@ def _env_bool(ad, varsayilan):
     return os.environ.get(ad, "1" if varsayilan else "0") == "1"
 
 
-def _env_int(ad, varsayilan, en_az, en_fazla):
-    """Ortam degiskeninden tam sayi okur; gecersiz ya da aralik disiysa varsayilana doner."""
-    try:
-        deger = int(os.environ.get(ad, varsayilan))
-    except ValueError:
+# Ortamdan girilip reddedilen sayisal ayarlar: ad -> (girilen, kullanilan, aralik). banka/checks.py bunlari uyarir; sessizce yutulmaz.
+GECERSIZ_AYARLAR = {}
+
+
+def _env_int(ad, varsayilan, en_az, en_fazla, kayit=GECERSIZ_AYARLAR):
+    """Ortam degiskeninden tam sayi okur; gecersiz ya da aralik disiysa varsayilana doner (ve `kayit`a not dusulur)."""
+    ham = os.environ.get(ad)
+    if ham is None:
         return varsayilan
-    return deger if en_az <= deger <= en_fazla else varsayilan
+    try:
+        deger = int(ham)
+    except ValueError:
+        kayit[ad] = (ham, varsayilan, (en_az, en_fazla))
+        return varsayilan
+    if not en_az <= deger <= en_fazla:
+        kayit[ad] = (ham, varsayilan, (en_az, en_fazla))
+        return varsayilan
+    return deger
 
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "gelistirme-icin-gizli-anahtar-degistir")
