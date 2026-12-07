@@ -6,8 +6,18 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-def _env_bool(ad, varsayilan):
-    return os.environ.get(ad, "1" if varsayilan else "0") == "1"
+# Ortamdan "0"/"1" disinda girilen mantiksal ayarlar: ad -> (girilen, kullanilan). Davranis eskisi gibi: "1" disindaki her sey KAPALI sayilir,
+# ama artik sessiz degil; banka/checks.py uyarir (ornegin DJANGO_HTTPS=true yazilinca HTTPS zorunlulugu acik sanilirdi).
+GECERSIZ_BOOL_AYARLAR = {}
+
+
+def _env_bool(ad, varsayilan, kayit=GECERSIZ_BOOL_AYARLAR):
+    ham = os.environ.get(ad)
+    if ham is None:
+        return varsayilan
+    if ham not in ("0", "1"):
+        kayit[ad] = (ham, False)
+    return ham == "1"
 
 
 # Ortamdan girilip reddedilen sayisal ayarlar: ad -> (girilen, kullanilan, aralik). banka/checks.py bunlari uyarir; sessizce yutulmaz.

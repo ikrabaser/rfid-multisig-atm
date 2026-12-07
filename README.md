@@ -521,7 +521,8 @@ dağılımıyla eğitileceğine bakılabilir (model dosyası ve zincir kaydı ya
 `banka.W001` — `ML_RISK_MODU` tanınmayan bir değerdi (örn. `gölge`, `golgee`) ve sessizce `kapali` sayıldığı için ML hiç çalışmıyor;
 `banka.W002` — gölge mod açık ama model dosyası yok, skorlar boş kalacak (`ml_risk_egit` ile oluştur); `banka.W003` — sayısal bir
 ortam değişkeni geçersizdi ya da izinli aralığın dışındaydı ve varsayılana dönüldü (örn. `GIRIS_MAKS_HATA=2` aralığın altında olduğu için
-5 kalır; önceden bu sessizce olurdu); `banka.W004` — risk eşikleri `EK_ONAY < RED < BLOKE` sırasında değil, bu durumda ara basamak
+5 kalır; önceden bu sessizce olurdu) ya da mantıksal bir ayar `0`/`1` dışında yazılmıştı (`DJANGO_HTTPS=true` KAPALI sayılır; HTTPS
+zorunluluğunu açtığını sanmak tehlikeli olduğu için artık uyarılır); `banka.W004` — risk eşikleri `EK_ONAY < RED < BLOKE` sırasında değil, bu durumda ara basamak
 hiç çalışmaz; `banka.W005` — `DJANGO_DEBUG=0` ya da `DJANGO_HTTPS=1` ile canlıya benzer çalışırken `DJANGO_SECRET_KEY`,
 `KOPRU_API_ANAHTARI`, `LOG_HMAC_ANAHTARI`, kart MAC/imza ve Centrifugo anahtarlarından ya da PostgreSQL parolasından biri hâlâ koddaki
 geliştirme varsayılanında (yalnızca ayar **adı** yazılır, değer asla); `banka.W006` — `DJANGO_DEBUG=0` iken web simülatörü, operasyon

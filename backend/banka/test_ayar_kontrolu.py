@@ -4,7 +4,7 @@ from unittest import mock
 from django.test import SimpleTestCase, override_settings
 
 from banka.checks import ayar_degerleri
-from kasa.settings import _env_int
+from kasa.settings import _env_bool, _env_int
 
 
 class EnvIntKaydiTestleri(SimpleTestCase):
@@ -60,3 +60,39 @@ class AyarKontrolTestleri(SimpleTestCase):
     @override_settings(GECERSIZ_AYARLAR={}, RISK_EK_ONAY_ESIGI=40, RISK_RED_ESIGI=40, RISK_BLOKE_ESIGI=120)
     def test_esit_esikler_de_sirasiz_sayilir(self):
         self.assertEqual([u.id for u in ayar_degerleri(None)], ["banka.W004"])
+
+
+class EnvBoolKaydiTestleri(SimpleTestCase):
+    def oku(self, deger, varsayilan=False):
+        kayit = {}
+        with mock.patch.dict("os.environ", {} if deger is None else {"X_BOOL": deger}):
+            if deger is None:
+                import os
+                os.environ.pop("X_BOOL", None)
+            return _env_bool("X_BOOL", varsayilan, kayit=kayit), kayit
+
+    def test_sifir_ve_bir_gecerli_ve_sessiz(self):
+        self.assertEqual(self.oku("1"), (True, {}))
+        self.assertEqual(self.oku("0", varsayilan=True), (False, {}))
+
+    def test_girilmemisse_varsayilan_ve_sessiz(self):
+        self.assertEqual(self.oku(None, varsayilan=True), (True, {}))
+        self.assertEqual(self.oku(None, varsayilan=False), (False, {}))
+
+    def test_true_gibi_degerler_eskisi_gibi_kapali_sayilir_ama_kaydedilir(self):
+        for ham in ("true", "evet", "yes", "on", "", "2"):
+            sonuc, kayit = self.oku(ham, varsayilan=True)
+            self.assertFalse(sonuc, ham)                                  # davranış değişmedi: "1" dışı = kapalı
+            self.assertEqual(kayit, {"X_BOOL": (ham, False)}, ham)
+
+    @override_settings(GECERSIZ_AYARLAR={}, GECERSIZ_BOOL_AYARLAR={"DJANGO_HTTPS": ("true", False)})
+    def test_uyari_ayar_adini_girileni_ve_nasil_duzeltilecegini_yazar(self):
+        (u,) = ayar_degerleri(None)
+        self.assertEqual(u.id, "banka.W003")
+        self.assertIn('DJANGO_HTTPS="true"', u.msg)
+        self.assertIn("KAPALI sayıldı", u.msg)
+        self.assertIn("DJANGO_HTTPS=1", u.hint)
+
+    @override_settings(GECERSIZ_AYARLAR={}, GECERSIZ_BOOL_AYARLAR={})
+    def test_gecersiz_mantiksal_ayar_yoksa_uyari_yok(self):
+        self.assertEqual([u.id for u in ayar_degerleri(None)], [])

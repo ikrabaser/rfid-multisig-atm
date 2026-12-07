@@ -4,6 +4,8 @@
   banka.W002  Gölge mod açık ama model dosyası yok: skorlar boş kalır. `python manage.py ml_risk_egit` ile oluştur.
   banka.W003  Sayısal bir ortam değişkeni geçersizdi ya da izinli aralığın dışındaydı: sessizce varsayılana dönülmüştü
               (örn. GIRIS_MAKS_HATA=2 → 5). Hangi değerin neden reddedildiği yazılır.
+              Mantıksal ayarlar da aynı kayda girer: yalnızca "0" ya da "1" geçerlidir; "true", "evet", boş değer KAPALI sayılır
+              (örn. DJANGO_HTTPS=true yazan, HTTPS zorunluluğunu açtığını sanırdı).
   banka.W004  Risk eşikleri sıralı değil: EK_ONAY < RED < BLOKE olmalı, yoksa ara basamak hiç çalışmaz.
   (W005/W006, DJANGO_DEBUG'ın girilen değerine bakar: test koşucusu DEBUG'ı kendisi kapattığı için `settings.DEBUG` yanıltır.)
   banka.W005  Canlıya benzer çalışma (DEBUG kapalı ya da DJANGO_HTTPS=1) ama bir anahtar/parola hâlâ geliştirme varsayılanında:
@@ -39,6 +41,10 @@ def ayar_degerleri(app_configs, **kwargs):
         uyarilar.append(Warning(
             f'{ad}="{girilen}" reddedildi; varsayılan {kullanilan} kullanılıyor (geçerli aralık {en_az}–{en_fazla}, tam sayı).',
             id="banka.W003"))
+    for ad, (girilen, kullanilan) in sorted(getattr(settings, "GECERSIZ_BOOL_AYARLAR", {}).items()):
+        uyarilar.append(Warning(
+            f'{ad}="{girilen}" geçersiz: yalnızca "0" ya da "1" kabul edilir; "{girilen}" KAPALI sayıldı.',
+            hint=f'Açmak için {ad}=1, kapatmak için {ad}=0 yaz.', id="banka.W003"))
     ek, red, bloke = settings.RISK_EK_ONAY_ESIGI, settings.RISK_RED_ESIGI, settings.RISK_BLOKE_ESIGI
     if not ek < red < bloke:
         uyarilar.append(Warning(
