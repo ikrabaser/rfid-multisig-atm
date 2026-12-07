@@ -32,6 +32,7 @@ def _env_int(ad, varsayilan, en_az, en_fazla, kayit=GECERSIZ_AYARLAR):
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "gelistirme-icin-gizli-anahtar-degistir")
 DEBUG = _env_bool("DJANGO_DEBUG", True)
+GELISTIRME_ORTAMI = DEBUG     # DJANGO_DEBUG'in girilen degeri; test kosucusu DEBUG'i kapatsa da degismez (banka/checks.py bunu okur)
 ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost").split(",")
 
 INSTALLED_APPS = [
