@@ -52,6 +52,7 @@ TUR_KISA = {"CEKME": "Cek", "YATIRMA": "Yatir", "HAVALE": "Havale", "KASA_ACMA":
 KOMUTLAR = {"KART", "PIN", "PINDEGIS", "BAKIYE", "ISLEM", "BEKLEYEN", "DURUM", "ONAY", "KASAAC", "TESLIM"}
 GIZLI_KOMUTLAR = {"PIN", "PINDEGIS", "ONAY", "BAKIYE", "ISLEM", "KASAAC"}  # konsola yazilirken ayrintilari gizlenir
 YEREL_ADRESLER = {"127.0.0.1", "localhost", "::1"}
+GELISTIRME_ANAHTARI = "gelistirme-kopru-anahtari"      # backend/kasa/settings.py KOPRU_API_ANAHTARI varsayilaniyla ayni
 
 KUYRUK_VARSAYILAN = Path(__file__).with_name("cevrimdisi_kuyruk.jsonl")
 KUYRUK_MAKS = 1000            # dosya sismesin: en eski satirlar atilir
@@ -86,6 +87,20 @@ def api_guvenli_mi(api):
     """PIN gonderilecek adres HTTPS olmali; duz HTTP yalnizca bu bilgisayarda kabul."""
     u = urlparse(api)
     return u.scheme == "https" or (u.hostname or "") in YEREL_ADRESLER
+
+
+def anahtar_uyarisi(api, anahtar):
+    """Gelistirme anahtariyla bu bilgisayar disindaki bir sunucuya baglanilirsa uyari metni, degilse None.
+
+    Anahtar kodda yazili oldugu icin herkes bilir; yerel denemede sorun degil ama uzak sunucuya giderken kimlik dogrulama anlamsiz kalir.
+    Yalnizca uyarir (baglanti engellenmez); anahtarin kendisi asla yazilmaz.
+    """
+    if not str(anahtar or "").startswith("gelistirme"):
+        return None
+    if (urlparse(api).hostname or "") in YEREL_ADRESLER:
+        return None
+    return ("UYARI: bu bilgisayar disindaki bir sunucuya gelistirme varsayilani kopru anahtariyla baglaniliyor. "
+            "Anahtar kodda yazili oldugu icin herkes bilir; KOPRU_API_ANAHTARI ortam degiskeniyle (ya da --anahtar) kendi gizli degerini ver.")
 
 
 class Kuyruk:
@@ -391,7 +406,7 @@ def main():
     ap.add_argument("--port", help="Seri port (Windows: COM3, Linux: /dev/ttyUSB0, Wokwi: rfc2217://localhost:4000)")
     ap.add_argument("--baud", type=int, default=9600)
     ap.add_argument("--api", default=os.environ.get("KOPRU_API", "http://127.0.0.1:8000"))
-    ap.add_argument("--anahtar", default=os.environ.get("KOPRU_API_ANAHTARI", "gelistirme-kopru-anahtari"))
+    ap.add_argument("--anahtar", default=os.environ.get("KOPRU_API_ANAHTARI", GELISTIRME_ANAHTARI))
     ap.add_argument("--terminal", default=os.environ.get("KOPRU_TERMINAL", "ATM-01"),
                     help="Bu terminalin kodu (sunucuda kayitli olmali, ornegin ATM-01)")
     ap.add_argument("--kuyruk", default=str(KUYRUK_VARSAYILAN), help="Cevrimdisi gunluk dosyasi")
@@ -407,6 +422,9 @@ def main():
         ap.error("PIN'ler bu adrese duz HTTP ile gonderilirdi. https:// kullan "
                  "(bkz. backend/https_sunucu.py) ya da bilerek --guvensiz-http ver.")
 
+    uyari = anahtar_uyarisi(args.api, args.anahtar)
+    if uyari:
+        print(uyari, file=sys.stderr)
     kopru = Kopru(args.api, args.anahtar, args.ca_dosyasi, args.terminal, args.kuyruk)
     try:
         if args.konsol:
