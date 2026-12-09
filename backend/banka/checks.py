@@ -8,6 +8,7 @@
               (örn. DJANGO_HTTPS=true yazan, HTTPS zorunluluğunu açtığını sanırdı).
   banka.W004  Risk eşikleri sıralı değil: EK_ONAY < RED < BLOKE olmalı, yoksa ara basamak hiç çalışmaz.
   (W005/W006, DJANGO_DEBUG'ın girilen değerine bakar: test koşucusu DEBUG'ı kendisi kapattığı için `settings.DEBUG` yanıltır.)
+  banka.W007  Canlıya benzer çalışmada ALLOWED_HOSTS içinde "*" var: Host başlığı denetimi fiilen kapalı.
   banka.W005  Canlıya benzer çalışma (DEBUG kapalı ya da DJANGO_HTTPS=1) ama bir anahtar/parola hâlâ geliştirme varsayılanında:
               kodda yazılı olduğu için herkes bilir. Yalnızca adını yazar, değerini asla.
   banka.W006  DEBUG kapalıyken yalnızca geliştirme içindir denen uçlar (web simülatörü, tek kişilik nakit çözme, operasyon simülasyonu)
@@ -39,7 +40,8 @@ def ayar_degerleri(app_configs, **kwargs):
     uyarilar = []
     for ad, (girilen, kullanilan, (en_az, en_fazla)) in sorted(getattr(settings, "GECERSIZ_AYARLAR", {}).items()):
         uyarilar.append(Warning(
-            f'{ad}="{girilen}" reddedildi; varsayılan {kullanilan} kullanılıyor (geçerli aralık {en_az}–{en_fazla}, tam sayı).',
+            f'{ad}="{girilen}" reddedildi; varsayılan {kullanilan} kullanılıyor ('
+            + (f"geçerli aralık {en_az}–{en_fazla}, tam sayı" if en_fazla is not None else f"geçerli: {en_az} ya da daha büyük bir sayı") + ").",
             id="banka.W003"))
     for ad, (girilen, kullanilan) in sorted(getattr(settings, "GECERSIZ_BOOL_AYARLAR", {}).items()):
         uyarilar.append(Warning(
@@ -77,6 +79,10 @@ def gizli_ayarlar(app_configs, **kwargs):
                 "Canlıya benzer çalışmada geliştirme varsayılanı kullanılan ayarlar: " + ", ".join(varsayilanda) + ".",
                 hint="Bu değerler kodda yazılı olduğu için herkes tarafından bilinir; ortam değişkeniyle kendi gizli değerini ver.",
                 id="banka.W005"))
+    if _canliya_benzer() and "*" in settings.ALLOWED_HOSTS:
+        uyarilar.append(Warning(
+            'Canlıya benzer çalışmada ALLOWED_HOSTS içinde "*" var: Host başlığı denetimi fiilen kapalı.',
+            hint="DJANGO_ALLOWED_HOSTS ortam değişkenine yalnızca gerçek alan adlarını yaz (virgülle ayır).", id="banka.W007"))
     if not settings.GELISTIRME_ORTAMI:
         acik = [ad for ad in GELISTIRME_UCLARI if getattr(settings, ad, False)]
         if acik:

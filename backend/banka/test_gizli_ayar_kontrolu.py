@@ -72,3 +72,39 @@ class GizliAyarKontrolTestleri(SimpleTestCase):
     @override_settings(GELISTIRME_ORTAMI=True, API_SADECE_HTTPS=False, **{ad: True for ad in GELISTIRME_UCLARI})
     def test_debug_aciksa_gelistirme_uclari_normaldir(self):
         self.assertEqual(idler(), [])
+
+
+class AllowedHostsTestleri(SimpleTestCase):
+    @override_settings(**CANLI, **GUCLU, DATABASES=SQLITE, ALLOWED_HOSTS=["*"])
+    def test_canlida_joker_host_uyarilir(self):
+        self.assertEqual(idler(), ["banka.W007"])
+
+    @override_settings(**CANLI, **GUCLU, DATABASES=SQLITE, ALLOWED_HOSTS=["banka.example.com"])
+    def test_canlida_gercek_alan_adi_uyarmaz(self):
+        self.assertEqual(idler(), [])
+
+    @override_settings(GELISTIRME_ORTAMI=True, API_SADECE_HTTPS=False, ALLOWED_HOSTS=["*"])
+    def test_gelistirmede_joker_host_normaldir(self):
+        self.assertEqual(idler(), [])
+
+
+class EnvListeTestleri(SimpleTestCase):
+    def liste(self, ham):
+        from unittest import mock
+        from kasa.settings import _env_liste
+        with mock.patch.dict("os.environ", {"X_LISTE": ham}):
+            return _env_liste("X_LISTE", "varsayilan")
+
+    def test_bosluklar_ve_bos_ogeler_atilir(self):
+        self.assertEqual(self.liste("a.com, b.com ,, c.com,"), ["a.com", "b.com", "c.com"])
+
+    def test_tek_oge(self):
+        self.assertEqual(self.liste("a.com"), ["a.com"])
+
+    def test_girilmemisse_varsayilan_kullanilir(self):
+        from unittest import mock
+        from kasa.settings import _env_liste
+        with mock.patch.dict("os.environ", {}, clear=False):
+            import os
+            os.environ.pop("X_LISTE", None)
+            self.assertEqual(_env_liste("X_LISTE", "127.0.0.1,localhost"), ["127.0.0.1", "localhost"])

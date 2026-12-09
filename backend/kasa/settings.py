@@ -1,9 +1,14 @@
 import os
 import sys
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _env_liste(ad, varsayilan):
+    """Virgulle ayrilmis ortam degiskenini listeye cevirir; bosluklari ve bos ogeleri atar ("a, b," -> ["a", "b"])."""
+    return [oge.strip() for oge in os.environ.get(ad, varsayilan).split(",") if oge.strip()]
 
 
 # Ortamdan "0"/"1" disinda girilen mantiksal ayarlar: ad -> (girilen, kullanilan). Davranis eskisi gibi: "1" disindaki her sey KAPALI sayilir,
@@ -40,10 +45,29 @@ def _env_int(ad, varsayilan, en_az, en_fazla, kayit=GECERSIZ_AYARLAR):
     return deger
 
 
+def _env_ondalik(ad, varsayilan, en_az=Decimal("0"), kayit=GECERSIZ_AYARLAR):
+    """Ortam degiskeninden ondalik (para) degeri okur; sayi degilse, sonsuz/NaN ise ya da `en_az`in altindaysa varsayilana doner ve not dusulur.
+
+    Eskiden gecersiz deger `Decimal()` istisnasiyla sunucuyu acilista cokertiyordu ya da (negatif) sessizce kabul ediliyordu.
+    """
+    ham = os.environ.get(ad)
+    if ham is None:
+        return Decimal(varsayilan)
+    try:
+        deger = Decimal(ham.strip())
+        gecerli = deger.is_finite() and deger >= en_az
+    except InvalidOperation:
+        gecerli = False
+    if not gecerli:
+        kayit[ad] = (ham, Decimal(varsayilan), (en_az, None))
+        return Decimal(varsayilan)
+    return deger
+
+
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "gelistirme-icin-gizli-anahtar-degistir")
 DEBUG = _env_bool("DJANGO_DEBUG", True)
 GELISTIRME_ORTAMI = DEBUG     # DJANGO_DEBUG'in girilen degeri; test kosucusu DEBUG'i kapatsa da degismez (banka/checks.py bunu okur)
-ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost").split(",")
+ALLOWED_HOSTS = _env_liste("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -177,7 +201,7 @@ RISK_EK_ONAY_ESIGI = _env_int("RISK_EK_ONAY_ESIGI", 40, 1, 1000)
 RISK_RED_ESIGI = _env_int("RISK_RED_ESIGI", 80, 1, 1000)
 RISK_BLOKE_ESIGI = _env_int("RISK_BLOKE_ESIGI", 120, 1, 1000)
 RISK_EK_ONAY_SAYISI = _env_int("RISK_EK_ONAY_SAYISI", 1, 1, 5)
-RISK_YENI_HESAP_TUTAR = Decimal(os.environ.get("RISK_YENI_HESAP_TUTAR", "5000"))
+RISK_YENI_HESAP_TUTAR = _env_ondalik("RISK_YENI_HESAP_TUTAR", "5000")
 
 # ML risk katmani (banka/ml_golge.py). "kapali" (varsayilan) ya da "golge": skor hesaplanip islemle birlikte kaydedilir, KARARI DEGISTIRMEZ.
 ML_RISK_MODU_GIRILEN = os.environ.get("ML_RISK_MODU", "").strip().lower()      # banka/checks.py yazım hatasını uyarır

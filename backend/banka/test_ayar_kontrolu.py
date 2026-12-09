@@ -4,7 +4,9 @@ from unittest import mock
 from django.test import SimpleTestCase, override_settings
 
 from banka.checks import ayar_degerleri
-from kasa.settings import _env_bool, _env_int
+from decimal import Decimal
+
+from kasa.settings import _env_bool, _env_int, _env_ondalik
 
 
 class EnvIntKaydiTestleri(SimpleTestCase):
@@ -96,3 +98,34 @@ class EnvBoolKaydiTestleri(SimpleTestCase):
     @override_settings(GECERSIZ_AYARLAR={}, GECERSIZ_BOOL_AYARLAR={})
     def test_gecersiz_mantiksal_ayar_yoksa_uyari_yok(self):
         self.assertEqual([u.id for u in ayar_degerleri(None)], [])
+
+
+class EnvOndalikTestleri(SimpleTestCase):
+    def oku(self, deger):
+        kayit = {}
+        with mock.patch.dict("os.environ", {} if deger is None else {"X_PARA": deger}):
+            if deger is None:
+                import os
+                os.environ.pop("X_PARA", None)
+            return _env_ondalik("X_PARA", "5000", kayit=kayit), kayit
+
+    def test_gecerli_deger_kullanilir(self):
+        self.assertEqual(self.oku("7500.50"), (Decimal("7500.50"), {}))
+        self.assertEqual(self.oku(" 100 "), (Decimal("100"), {}))
+        self.assertEqual(self.oku("0"), (Decimal("0"), {}))
+
+    def test_girilmemisse_varsayilan_ve_sessiz(self):
+        self.assertEqual(self.oku(None), (Decimal("5000"), {}))
+
+    def test_gecersiz_degerler_varsayilana_doner_ve_kaydedilir(self):
+        for ham in ("abc", "", "1,5", "-1", "NaN", "Infinity", "-Infinity"):
+            sonuc, kayit = self.oku(ham)
+            self.assertEqual(sonuc, Decimal("5000"), ham)
+            self.assertIn("X_PARA", kayit, ham)
+
+    @override_settings(GECERSIZ_AYARLAR={"RISK_YENI_HESAP_TUTAR": ("abc", Decimal("5000"), (Decimal("0"), None))}, GECERSIZ_BOOL_AYARLAR={})
+    def test_uyari_ondalik_ayar_icin_dogru_aciklamayi_yazar(self):
+        (u,) = ayar_degerleri(None)
+        self.assertIn('RISK_YENI_HESAP_TUTAR="abc"', u.msg)
+        self.assertIn("0 ya da daha büyük bir sayı", u.msg)
+        self.assertNotIn("tam sayı", u.msg)
