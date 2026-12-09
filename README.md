@@ -521,13 +521,16 @@ dağılımıyla eğitileceğine bakılabilir (model dosyası ve zincir kaydı ya
 `banka.W001` — `ML_RISK_MODU` tanınmayan bir değerdi (örn. `gölge`, `golgee`) ve sessizce `kapali` sayıldığı için ML hiç çalışmıyor;
 `banka.W002` — gölge mod açık ama model dosyası yok, skorlar boş kalacak (`ml_risk_egit` ile oluştur); `banka.W003` — sayısal bir
 ortam değişkeni geçersizdi ya da izinli aralığın dışındaydı ve varsayılana dönüldü (örn. `GIRIS_MAKS_HATA=2` aralığın altında olduğu için
-5 kalır; önceden bu sessizce olurdu) ya da mantıksal bir ayar `0`/`1` dışında yazılmıştı (`DJANGO_HTTPS=true` KAPALI sayılır; HTTPS
+5 kalır; önceden bu sessizce olurdu) (para ayarı `RISK_YENI_HESAP_TUTAR` için sayı olmayan ya da negatif değer de; eskiden geçersiz değer sunucuyu açılışta çökertirdi) ya da
+mantıksal bir ayar `0`/`1` dışında yazılmıştı (`DJANGO_HTTPS=true` KAPALI sayılır; HTTPS
 zorunluluğunu açtığını sanmak tehlikeli olduğu için artık uyarılır); `banka.W004` — risk eşikleri `EK_ONAY < RED < BLOKE` sırasında değil, bu durumda ara basamak
 hiç çalışmaz; `banka.W005` — `DJANGO_DEBUG=0` ya da `DJANGO_HTTPS=1` ile canlıya benzer çalışırken `DJANGO_SECRET_KEY`,
 `KOPRU_API_ANAHTARI`, `LOG_HMAC_ANAHTARI`, kart MAC/imza ve Centrifugo anahtarlarından ya da PostgreSQL parolasından biri hâlâ koddaki
 geliştirme varsayılanında (yalnızca ayar **adı** yazılır, değer asla); `banka.W006` — `DJANGO_DEBUG=0` iken web simülatörü, operasyon
-simülasyonu ya da `NAKIT_COZ_TEK_KISI` açıkça açılmış (sonuncusu dört göz kuralını atlar). Bu ikisi, test koşucusu `DEBUG`'ı kendisi
-kapattığı için `settings.DEBUG`'a değil `DJANGO_DEBUG`'ın girilen değerine bakar. Dokümandaki `manage.py` komutlarının ve `--seçenek`lerin gerçekten var olduğunu bir test denetler, böylece README koddan kopamaz. Benzer şekilde bir test, `docker-compose.yml`'deki PostgreSQL ve Centrifugo geliştirme varsayılanlarının
+simülasyonu ya da `NAKIT_COZ_TEK_KISI` açıkça açılmış (sonuncusu dört göz kuralını atlar); `banka.W007` — canlıya benzer çalışırken
+`DJANGO_ALLOWED_HOSTS` içinde `*` var (Host denetimi fiilen kapalı; `DJANGO_ALLOWED_HOSTS` artık `a.com, b.com` gibi boşluklu yazımı da doğru
+okur). W005–W007, test koşucusu `DEBUG`'ı kendisi kapattığı için `settings.DEBUG`'a değil `DJANGO_DEBUG`'ın girilen değerine bakar.
+Dokümandaki `manage.py` komutlarının ve `--seçenek`lerin gerçekten var olduğunu bir test denetler, böylece README koddan kopamaz. Benzer şekilde bir test, `docker-compose.yml`'deki PostgreSQL ve Centrifugo geliştirme varsayılanlarının
 `settings.py` ile aynı kaldığını ve portların yalnızca `127.0.0.1`'e açıldığını denetler.
 
 **Command Center'da kural ve ML.** Panelin "Kural ve ML risk skoru" bölümü (menüde "Risk (ML)") son 7 günün skorlanan çekme ve
@@ -573,6 +576,8 @@ PIN, Arduino → köprü arası USB'den düz gider (aynı bilgisayar). Köprü �
 
 - Köprü, **bu bilgisayar dışındaki bir adrese düz HTTP ile bağlanmayı reddeder** (`--guvensiz-http` ile bilerek açılır).
 - `DJANGO_HTTPS=1` ise API düz HTTP isteklerini `403` ile reddeder, oturum/CSRF çerezleri `Secure` olur.
+- Köprü, geliştirme varsayılanı `KOPRU_API_ANAHTARI` ile **bu bilgisayar dışındaki** bir sunucuya bağlanırsa stderr'e uyarı yazar (bağlantıyı
+  engellemez, anahtarı yazmaz): anahtar kodda yazılı olduğu için uzak sunucuda kimlik doğrulama anlamsız kalır.
 - `backend/https_sunucu.py` geliştirme için TLS'li sunucu açar (üretimde gunicorn/waitress + Caddy/nginx kullan).
 
 ```bat
