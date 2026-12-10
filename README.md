@@ -475,12 +475,14 @@ Varsayılan `kapali`dır; hiçbir şey hesaplanmaz.
 cd backend
 python manage.py ml_risk_egit              # sentetik veriyle eğitir, ml_risk_model.json yazar, mührü zincire kaydeder
 python manage.py ml_risk_egit --dogrula    # dosya mührü + zincirdeki son eğitim kaydı eşleşiyor mu?
+python manage.py ml_risk_egit --dogrula --json   # aynı doğrulama JSON olarak (geçersizse yine çıkış kodu 1)
 python manage.py ml_risk_egit --kaynak veritabani --kuru       # hiçbir şey yazmadan: kaç olay çıkar, yeterli mi, özellik dağılımı
 python manage.py ml_risk_egit --kaynak veritabani              # gerçek geçmişten eğitir (uygulanmış çekme/havale)
 python manage.py ml_risk_egit --kaynak veritabani --gun 60 --en-az 1000
 python manage.py ml_risk_esik              # gölge skorlardan alarm hacmi ve eşik raporu (salt okunur)
 python manage.py ml_risk_esik --gun 14 --hedef 0.01
 python manage.py ml_risk_esik --kayma-hata # kayma uyarısı varsa çıkış kodu 1 (zamanlanmış kontrol için)
+python manage.py ml_risk_esik --json       # aynı rapor JSON olarak (yüzdelikler, aday eşikler, öneri, uyarılar)
 python manage.py ml_risk_durum             # mod, model mührü, kaynak, model yaşı, son 7 günün sayıları
 python manage.py ml_risk_durum --katı      # gölge mod açıkken model kullanılamıyorsa çıkış kodu 1
 python manage.py ml_risk_durum --json      # aynı bilgi JSON (izleme betiği için; işlem satırı ve gerekçe içermez)
@@ -532,6 +534,11 @@ simülasyonu ya da `NAKIT_COZ_TEK_KISI` açıkça açılmış (sonuncusu dört g
 okur). W005–W007, test koşucusu `DEBUG`'ı kendisi kapattığı için `settings.DEBUG`'a değil `DJANGO_DEBUG`'ın girilen değerine bakar.
 Dokümandaki `manage.py` komutlarının ve `--seçenek`lerin gerçekten var olduğunu bir test denetler, böylece README koddan kopamaz. Benzer şekilde bir test, `docker-compose.yml`'deki PostgreSQL ve Centrifugo geliştirme varsayılanlarının
 `settings.py` ile aynı kaldığını ve portların yalnızca `127.0.0.1`'e açıldığını denetler.
+
+**Makine okunur çıktı.** `ml_risk_durum`, `ml_risk_esik` ve `ml_risk_egit --dogrula` için `--json` tek satırlık JSON verir (izleme betiği ya da
+zamanlanmış kontrol için). Yalnızca sayılar, durum alanları ve mühür özeti içerir; işlem satırı, hesap adı ya da gerekçe metni içermez.
+`--katı` / `--kayma-hata` ile birlikte kullanılınca JSON yine yazılır ve koşul bozulmuşsa çıkış kodu 1 olur. Geçersiz modelde
+`ml_risk_egit --dogrula --json` önce `{"gecerli": false, "sebep": ...}` yazar, sonra hata verir.
 
 **Command Center'da kural ve ML.** Panelin "Kural ve ML risk skoru" bölümü (menüde "Risk (ML)") son 7 günün skorlanan çekme ve
 havalelerini 2×2 sayar: ikisi de işaretledi, yalnız ML, yalnız kural, hiçbiri. Aşağıda "kuralın geçirdiği, ML'nin işaretlediği"
