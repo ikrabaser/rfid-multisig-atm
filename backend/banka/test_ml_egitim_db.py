@@ -178,6 +178,26 @@ class EgitimKomutuVeritabaniTestleri(_DbTabani):
         with self.assertRaises(CommandError):
             self.calistir("--kaynak", "veritabani", "--gun", "5", "--en-az", "1")     # son 5 günde olay yok
 
+    def test_dogrula_json_gecerli_model(self):
+        self.veri_ekle(12)
+        self.calistir("--kaynak", "veritabani", "--en-az", "10")
+        veri = json.loads(self.calistir("--dogrula", "--json"))
+        self.assertTrue(veri["gecerli"])
+        self.assertEqual((veri["kaynak"], veri["olay_sayisi"], veri["agac"]), ("veritabani", 12, 5))
+        self.assertEqual(len(veri["muhur"]), 64)
+
+    def test_dogrula_json_gecersiz_modelde_json_yazar_ve_hata_verir(self):
+        cikti = io.StringIO()
+        with self.assertRaises(CommandError):
+            call_command("ml_risk_egit", "--yol", self.yol, "--dogrula", "--json", stdout=cikti)        # model dosyası yok
+        veri = json.loads(cikti.getvalue())
+        self.assertFalse(veri["gecerli"])
+        self.assertIn("model dosyası yok", veri["sebep"])
+
+    def test_json_tek_basina_kullanilamaz(self):
+        with self.assertRaises(CommandError):
+            self.calistir("--json")
+
     def test_kuru_calistirma_hicbir_sey_yazmaz_ama_ozet_verir(self):
         self.veri_ekle(12)
         once = LogKaydi.objects.count()
