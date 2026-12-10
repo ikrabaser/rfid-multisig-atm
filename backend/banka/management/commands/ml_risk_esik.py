@@ -2,11 +2,13 @@
 
   python manage.py ml_risk_esik                  son 7 gün, hedef işaret oranı %2
   python manage.py ml_risk_esik --gun 30 --hedef 0.01
+  python manage.py ml_risk_esik --json           aynı rapor makine okunur JSON olarak (yalnızca sayılar; işlem satırı içermez)
   python manage.py ml_risk_esik --kayma-hata     raporu yazar, eğitim verisinden kayma görürse sıfır olmayan çıkış kodu verir (zamanlanmış kontrol için)
 
 ETİKET YOKTUR: rapor tespit başarısını değil, bir eşiğin kaç alarm üreteceğini ve modelin bu veriye uyup uymadığını gösterir
 (banka/ml_risk/kalibrasyon.py). Önerilen değeri ML_RISK_ISARET_PUANI ile elle ayarlarsın; panelin "işaretledi" eşiği budur ve işlem kararına girmez.
 """
+import json
 from datetime import timedelta
 
 from django.conf import settings
@@ -24,6 +26,7 @@ class Command(BaseCommand):
         p.add_argument("--gun", type=int, default=7, help="Son kaç günün işlemleri (varsayılan 7)")
         p.add_argument("--kayma-hata", action="store_true", dest="kayma_hata",
                        help="Kayma uyarısı varsa rapordan sonra hata ile çık (çıkış kodu 1)")
+        p.add_argument("--json", action="store_true", dest="json", help="Raporu JSON olarak ver (insan okur metin yerine)")
         p.add_argument("--hedef", type=float, default=0.02, help="İstenen en yüksek işaret oranı, 0-1 (varsayılan 0.02)")
 
     def handle(self, *args, **o):
@@ -36,10 +39,20 @@ class Command(BaseCommand):
             ml_puan__isnull=False, olusturma__gte=pencere, tur__in=[Islem.Tur.CEKME, Islem.Tur.HAVALE],
         ).values_list("ml_puan", "risk_skoru"))
         if not satirlar:
+            if o["json"]:
+                self.stdout.write(json.dumps({"gun": o["gun"], "n": 0}, sort_keys=True))
+                return
             self.stdout.write(f"Son {o['gun']} günde skorlanan işlem yok. Önce gölge modu aç (ML_RISK_MODU=golge) ve işlem biriktir.")
             return
         ml, kural = [a for a, _ in satirlar], [b for _, b in satirlar]
         s = kalibrasyon.analiz(ml, kural, settings.RISK_EK_ONAY_ESIGI, hedef_oran=o["hedef"])
+        if o["json"]:
+            self.stdout.write(json.dumps({
+                "gun": o["gun"], "hedef": o["hedef"], "n": s["n"], "yuzdelikler": s["yuzdelikler"], "adaylar": s["adaylar"],
+                "oneri": s["oneri"], "uyarilar": s["uyarilar"], "kural_esik": settings.RISK_EK_ONAY_ESIGI,
+                "ml_esik": settings.ML_RISK_ISARET_PUANI}, ensure_ascii=False, sort_keys=True))
+            self._kayma_denetimi(o, s)
+            return
         yz = s["yuzdelikler"]
         self.stdout.write(f"Son {o['gun']} gün: {s['n']} skorlanan çekme/havale. ML puan yüzdelikleri: "
                           + ", ".join(f"p{q}={yz[q]}" for q in (50, 90, 95, 99)) + f", en yüksek={yz[100]}")
@@ -54,5 +67,9 @@ class Command(BaseCommand):
         for u in s["uyarilar"]:
             self.stdout.write(f"UYARI: {u}")
         self.stdout.write("Not: etiket olmadığı için bu rapor alarm hacmini ve veri kaymasını gösterir; yakalama başarısını göstermez.")
+        self._kayma_denetimi(o, s)
+
+    @staticmethod
+    def _kayma_denetimi(o, s):
         if o["kayma_hata"] and any(a["kayma"] for a in s["adaylar"]):
             raise CommandError("Gözlenen alarm oranı beklenenin çok üstünde: model bu trafiğe uymuyor olabilir, yeniden eğitmeyi düşün")

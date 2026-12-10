@@ -1,5 +1,6 @@
 """ML eşik kalibrasyonu: saf analiz (kalibrasyon.py) ve ml_risk_esik komutu."""
 import io
+import json
 from datetime import timedelta
 
 from django.core.management import call_command
@@ -126,6 +127,28 @@ class EsikKomutuTestleri(Yardimci, TestCase):
         for p in range(1, 101):
             self.islem(0, p)                                         # düzgün dağılım: gözlenen ≈ beklenen
         self.assertIn("100 skorlanan", self.calistir("--kayma-hata"))
+
+    def test_json_cikti_veri_yokken(self):
+        self.assertEqual(json.loads(self.calistir("--json")), {"gun": 7, "n": 0})
+
+    def test_json_cikti_rapor_alanlarini_icerir_ve_yalniz_sayilardir(self):
+        for p in range(1, 101):
+            self.islem(0, p)
+        ham = self.calistir("--json", "--hedef", "0.05")
+        veri = json.loads(ham)
+        self.assertEqual((veri["n"], veri["gun"], veri["hedef"]), (100, 7, 0.05))
+        self.assertEqual(veri["yuzdelikler"]["100"], 100)
+        self.assertEqual([a["esik"] for a in veri["adaylar"]], [80, 90, 95, 98, 99, 100])
+        self.assertIn("oneri", veri)
+        self.assertEqual(veri["ml_esik"], 99)
+        self.assertNotIn("etiket olmadığı", ham)                       # insan okur metin karışmaz
+        self.assertEqual(ham.count("\n"), 1)                          # tek JSON satırı (+ satır sonu)
+
+    def test_json_ile_kayma_hata_yine_hata_verir(self):
+        for _ in range(60):
+            self.islem(0, 99)
+        with self.assertRaises(CommandError):
+            self.calistir("--json", "--kayma-hata")
 
     def test_hicbir_sey_degismez(self):
         i = self.islem(0, 90)
