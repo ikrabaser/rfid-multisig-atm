@@ -483,6 +483,7 @@ python manage.py ml_risk_esik              # gölge skorlardan alarm hacmi ve e�
 python manage.py ml_risk_esik --gun 14 --hedef 0.01
 python manage.py ml_risk_esik --kayma-hata # kayma uyarısı varsa çıkış kodu 1 (zamanlanmış kontrol için)
 python manage.py ml_risk_esik --json       # aynı rapor JSON olarak (yüzdelikler, aday eşikler, öneri, uyarılar)
+python manage.py ml_risk_esik --son-modelle   # yalnızca son model eğitiminden sonra skorlanan işlemler (eski model puanları karışmaz)
 python manage.py ml_risk_durum             # mod, model mührü, kaynak, model yaşı, son 7 günün sayıları
 python manage.py ml_risk_durum --katı      # gölge mod açıkken model kullanılamıyorsa çıkış kodu 1
 python manage.py ml_risk_durum --json      # aynı bilgi JSON (izleme betiği için; işlem satırı ve gerekçe içermez)
@@ -534,6 +535,14 @@ simülasyonu ya da `NAKIT_COZ_TEK_KISI` açıkça açılmış (sonuncusu dört g
 okur). W005–W007, test koşucusu `DEBUG`'ı kendisi kapattığı için `settings.DEBUG`'a değil `DJANGO_DEBUG`'ın girilen değerine bakar.
 Dokümandaki `manage.py` komutlarının ve `--seçenek`lerin gerçekten var olduğunu bir test denetler, böylece README koddan kopamaz. Benzer şekilde bir test, `docker-compose.yml`'deki PostgreSQL ve Centrifugo geliştirme varsayılanlarının
 `settings.py` ile aynı kaldığını ve portların yalnızca `127.0.0.1`'e açıldığını denetler.
+
+**Modeller karışmasın (`ml_risk_esik`).** ML puanı, modelin eğitim skorlarının yüzdeliğidir; yani her model kendi eğitim dağılımına göre puanlar.
+Model yeniden eğitildiyse `--gun` penceresi iki farklı modelin puanını içerebilir ve yüzdelikler ile aday eşik tablosu anlamsızlaşır. Rapor bu
+durumda "N işlem son model eğitiminden önce, büyük olasılıkla başka bir modelle skorlandı" uyarısı verir (JSON'da `onceki_model_skoru`,
+`son_egitim`). `--son-modelle` bu işlemleri baştan dışarıda bırakır ve pencereyi son eğitimden başlatır; zincirde eğitim kaydı yoksa
+açık bir hatayla durur. Sınır: yalnızca SON eğitim tarihine bakılır; pencerede iki ya da daha fazla eğitim varsa aradakiler ayrılmaz,
+bu yüzden eşik seçmeden önce `--son-modelle` ile bakmak en güvenlisidir. İşlemin hangi modelle skorlandığı işlem satırında tutulmaz
+(tarihten çıkarılır); gerekirse ileride işleme model mührü yazılabilir.
 
 **Makine okunur çıktı.** `ml_risk_durum`, `ml_risk_esik` ve `ml_risk_egit --dogrula` için `--json` tek satırlık JSON verir (izleme betiği ya da
 zamanlanmış kontrol için). Yalnızca sayılar, durum alanları ve mühür özeti içerir; işlem satırı, hesap adı ya da gerekçe metni içermez.
