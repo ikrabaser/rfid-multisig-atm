@@ -3,13 +3,14 @@
   python manage.py ml_risk_esik                  son 7 gün, hedef işaret oranı %2
   python manage.py ml_risk_esik --gun 30 --hedef 0.01
   python manage.py ml_risk_esik --json           aynı rapor makine okunur JSON olarak (yalnızca sayılar; işlem satırı içermez)
+  python manage.py ml_risk_esik --son-modelle    yalnızca son model eğitiminden SONRA skorlanan işlemleri kullan (modeller karışmaz)
   python manage.py ml_risk_esik --kayma-hata     raporu yazar, eğitim verisinden kayma görürse sıfır olmayan çıkış kodu verir (zamanlanmış kontrol için)
 
 ETİKET YOKTUR: rapor tespit başarısını değil, bir eşiğin kaç alarm üreteceğini ve modelin bu veriye uyup uymadığını gösterir
 (banka/ml_risk/kalibrasyon.py). Önerilen değeri ML_RISK_ISARET_PUANI ile elle ayarlarsın; panelin "işaretledi" eşiği budur ve işlem kararına girmez.
 
 Model yeniden eğitildiyse pencere iki farklı modelin puanını karıştırabilir (puan, eğitim skorlarının yüzdeliğidir; her model kendi dağılımına
-göre puanlar). Rapor, son eğitimden ÖNCE skorlanan işlemlerin sayısını uyarı olarak yazar.
+göre puanlar). Rapor, son eğitimden ÖNCE skorlanan işlemlerin sayısını uyarı olarak yazar; `--son-modelle` bunları baştan dışarıda bırakır.
 """
 import json
 from datetime import timedelta
@@ -28,6 +29,8 @@ class Command(BaseCommand):
 
     def add_arguments(self, p):
         p.add_argument("--gun", type=int, default=7, help="Son kaç günün işlemleri (varsayılan 7)")
+        p.add_argument("--son-modelle", action="store_true", dest="son_modelle",
+                       help="Yalnızca son model eğitiminden sonra skorlanan işlemleri kullan (zincirde eğitim kaydı yoksa hata verir)")
         p.add_argument("--kayma-hata", action="store_true", dest="kayma_hata",
                        help="Kayma uyarısı varsa rapordan sonra hata ile çık (çıkış kodu 1)")
         p.add_argument("--json", action="store_true", dest="json", help="Raporu JSON olarak ver (insan okur metin yerine)")
@@ -39,6 +42,11 @@ class Command(BaseCommand):
         if not 0 < o["hedef"] < 1:
             raise CommandError("--hedef 0 ile 1 arasında olmalı (örn. 0.02 = %2)")
         pencere = timezone.now() - timedelta(days=o["gun"])
+        egitim = ml_golge.son_egitim_zamani()
+        if o["son_modelle"]:
+            if egitim is None:
+                raise CommandError("--son-modelle için zincirde model eğitim kaydı gerekir (önce ml_risk_egit çalıştır)")
+            pencere = max(pencere, egitim)
         satirlar = list(Islem.objects.filter(
             ml_puan__isnull=False, olusturma__gte=pencere, tur__in=[Islem.Tur.CEKME, Islem.Tur.HAVALE],
         ).values_list("ml_puan", "risk_skoru", "olusturma"))
@@ -50,7 +58,6 @@ class Command(BaseCommand):
             return
         ml, kural = [a for a, _, _ in satirlar], [b for _, b, _ in satirlar]
         s = kalibrasyon.analiz(ml, kural, settings.RISK_EK_ONAY_ESIGI, hedef_oran=o["hedef"])
-        egitim = ml_golge.son_egitim_zamani()
         onceki = sum(1 for _, _, z in satirlar if egitim and z < egitim)
         if onceki:
             s["uyarilar"].append(
@@ -61,11 +68,12 @@ class Command(BaseCommand):
                 "gun": o["gun"], "hedef": o["hedef"], "n": s["n"], "yuzdelikler": s["yuzdelikler"], "adaylar": s["adaylar"],
                 "oneri": s["oneri"], "uyarilar": s["uyarilar"], "kural_esik": settings.RISK_EK_ONAY_ESIGI,
                 "ml_esik": settings.ML_RISK_ISARET_PUANI, "onceki_model_skoru": onceki,
-                "son_egitim": egitim.isoformat() if egitim else None}, ensure_ascii=False, sort_keys=True))
+                "son_modelle": o["son_modelle"], "son_egitim": egitim.isoformat() if egitim else None}, ensure_ascii=False, sort_keys=True))
             self._kayma_denetimi(o, s)
             return
         yz = s["yuzdelikler"]
-        self.stdout.write(f"Son {o['gun']} gün: {s['n']} skorlanan çekme/havale. ML puan yüzdelikleri: "
+        kapsam = f", yalnızca son model eğitiminden ({timezone.localtime(egitim):%d.%m.%Y %H:%M}) sonrası" if o["son_modelle"] else ""
+        self.stdout.write(f"Son {o['gun']} gün{kapsam}: {s['n']} skorlanan çekme/havale. ML puan yüzdelikleri: "
                           + ", ".join(f"p{q}={yz[q]}" for q in (50, 90, 95, 99)) + f", en yüksek={yz[100]}")
         self.stdout.write(f"Kural işaret eşiği: {settings.RISK_EK_ONAY_ESIGI}; şu anki ML işaret eşiği: {settings.ML_RISK_ISARET_PUANI}\n")
         self.stdout.write(f"{'ML eşiği':>9}{'işaretli':>10}{'oran':>8}{'beklenen':>10}{'ikisi de':>10}{'yalnız ML':>11}")

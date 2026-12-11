@@ -189,6 +189,40 @@ class EsikKomutuTestleri(Yardimci, TestCase):
         veri = json.loads(self.calistir("--json"))
         self.assertEqual((veri["onceki_model_skoru"], veri["son_egitim"]), (0, None))
 
+    def test_son_modelle_yalniz_egitimden_sonraki_islemleri_kullanir(self):
+        for p in range(1, 11):
+            self.islem(0, p, gun_once=5)                       # eski model
+        for p in range(1, 6):
+            self.islem(0, p, gun_once=1)                       # son model
+        self.egitim_zamani_ayarla(gun_once=3)
+        karisik = self.calistir("--gun", "30")
+        self.assertIn("15 skorlanan", karisik)
+        self.assertIn("başka bir modelle", karisik)
+        temiz = self.calistir("--gun", "30", "--son-modelle")
+        self.assertIn("5 skorlanan", temiz)
+        self.assertIn("yalnızca son model eğitiminden", temiz)
+        self.assertNotIn("başka bir modelle", temiz)           # eski skorlar dışarıda: karışık uyarısı da yok
+
+    def test_son_modelle_gun_penceresi_egitimden_darsa_gun_penceresi_gecerli(self):
+        self.islem(0, 50, gun_once=5)                          # 5 gün önce; ama --gun 2 penceresinin dışında
+        self.islem(0, 60, gun_once=1)
+        self.egitim_zamani_ayarla(gun_once=10)                 # eğitim pencereden de eski: pencere belirleyici
+        self.assertIn("1 skorlanan", self.calistir("--gun", "2", "--son-modelle"))
+
+    def test_son_modelle_egitim_kaydi_yoksa_acik_hata_verir(self):
+        self.islem(0, 50)
+        with self.assertRaises(CommandError) as h:
+            self.calistir("--son-modelle")
+        self.assertIn("ml_risk_egit", str(h.exception))
+
+    def test_son_modelle_json_bayragi_ve_sayilar(self):
+        self.islem(0, 50, gun_once=5)
+        self.islem(0, 60, gun_once=1)
+        self.egitim_zamani_ayarla(gun_once=3)
+        veri = json.loads(self.calistir("--json", "--gun", "30", "--son-modelle"))
+        self.assertEqual((veri["n"], veri["son_modelle"], veri["onceki_model_skoru"]), (1, True, 0))
+        self.assertFalse(json.loads(self.calistir("--json", "--gun", "30"))["son_modelle"])
+
     def test_hicbir_sey_degismez(self):
         i = self.islem(0, 90)
         once = Islem.objects.filter(id=i.id).values("ml_puan", "risk_skoru", "durum").get()
