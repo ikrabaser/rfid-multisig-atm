@@ -150,6 +150,45 @@ class EsikKomutuTestleri(Yardimci, TestCase):
         with self.assertRaises(CommandError):
             self.calistir("--json", "--kayma-hata")
 
+    def egitim_zamani_ayarla(self, gun_once):
+        from . import hashlog, ml_golge
+        from .models import LogKaydi
+        hashlog.kayit_ekle(ml_golge.EGITIM_OLAYI, {"muhur": "x" * 64, "ozellikler": [], "agac": 1, "tohum": 1})
+        LogKaydi.objects.filter(olay_turu=ml_golge.EGITIM_OLAYI).update(zaman=timezone.now() - timedelta(days=gun_once))
+
+    def test_son_egitimden_once_skorlanan_islemler_uyarilir(self):
+        for p in range(1, 11):
+            self.islem(0, p, gun_once=5)                       # eğitimden önce (5 gün önce)
+        for p in range(1, 6):
+            self.islem(0, p, gun_once=1)                       # eğitimden sonra
+        self.egitim_zamani_ayarla(gun_once=3)
+        cikti = self.calistir()
+        self.assertIn("10 işlem son model eğitiminden", cikti)
+        self.assertIn("başka bir modelle", cikti)
+
+    def test_egitimden_once_islem_yoksa_bu_uyari_yoktur(self):
+        for p in range(1, 6):
+            self.islem(0, p, gun_once=1)
+        self.egitim_zamani_ayarla(gun_once=3)
+        self.assertNotIn("son model eğitiminden", self.calistir())
+
+    def test_egitim_kaydi_yoksa_bu_uyari_yoktur(self):
+        self.islem(0, 50, gun_once=5)
+        self.assertNotIn("son model eğitiminden", self.calistir())
+
+    def test_json_onceki_model_sayisi_ve_egitim_zamani(self):
+        self.islem(0, 50, gun_once=5)
+        self.egitim_zamani_ayarla(gun_once=3)
+        veri = json.loads(self.calistir("--json"))
+        self.assertEqual(veri["onceki_model_skoru"], 1)
+        self.assertIsNotNone(veri["son_egitim"])
+        self.assertTrue(any("son model eğitiminden" in u for u in veri["uyarilar"]))
+
+    def test_json_egitim_kaydi_yokken_alanlar_bos(self):
+        self.islem(0, 50)
+        veri = json.loads(self.calistir("--json"))
+        self.assertEqual((veri["onceki_model_skoru"], veri["son_egitim"]), (0, None))
+
     def test_hicbir_sey_degismez(self):
         i = self.islem(0, 90)
         once = Islem.objects.filter(id=i.id).values("ml_puan", "risk_skoru", "durum").get()

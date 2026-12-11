@@ -7,6 +7,9 @@
 
 ETİKET YOKTUR: rapor tespit başarısını değil, bir eşiğin kaç alarm üreteceğini ve modelin bu veriye uyup uymadığını gösterir
 (banka/ml_risk/kalibrasyon.py). Önerilen değeri ML_RISK_ISARET_PUANI ile elle ayarlarsın; panelin "işaretledi" eşiği budur ve işlem kararına girmez.
+
+Model yeniden eğitildiyse pencere iki farklı modelin puanını karıştırabilir (puan, eğitim skorlarının yüzdeliğidir; her model kendi dağılımına
+göre puanlar). Rapor, son eğitimden ÖNCE skorlanan işlemlerin sayısını uyarı olarak yazar.
 """
 import json
 from datetime import timedelta
@@ -15,6 +18,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from banka import ml_golge
 from banka.ml_risk import kalibrasyon
 from banka.models import Islem
 
@@ -37,20 +41,27 @@ class Command(BaseCommand):
         pencere = timezone.now() - timedelta(days=o["gun"])
         satirlar = list(Islem.objects.filter(
             ml_puan__isnull=False, olusturma__gte=pencere, tur__in=[Islem.Tur.CEKME, Islem.Tur.HAVALE],
-        ).values_list("ml_puan", "risk_skoru"))
+        ).values_list("ml_puan", "risk_skoru", "olusturma"))
         if not satirlar:
             if o["json"]:
                 self.stdout.write(json.dumps({"gun": o["gun"], "n": 0}, sort_keys=True))
                 return
             self.stdout.write(f"Son {o['gun']} günde skorlanan işlem yok. Önce gölge modu aç (ML_RISK_MODU=golge) ve işlem biriktir.")
             return
-        ml, kural = [a for a, _ in satirlar], [b for _, b in satirlar]
+        ml, kural = [a for a, _, _ in satirlar], [b for _, b, _ in satirlar]
         s = kalibrasyon.analiz(ml, kural, settings.RISK_EK_ONAY_ESIGI, hedef_oran=o["hedef"])
+        egitim = ml_golge.son_egitim_zamani()
+        onceki = sum(1 for _, _, z in satirlar if egitim and z < egitim)
+        if onceki:
+            s["uyarilar"].append(
+                f"{onceki} işlem son model eğitiminden ({timezone.localtime(egitim):%d.%m.%Y %H:%M}) önce, büyük olasılıkla başka bir modelle "
+                "skorlandı; puanlar iki farklı dağılımı karıştırıyor olabilir.")
         if o["json"]:
             self.stdout.write(json.dumps({
                 "gun": o["gun"], "hedef": o["hedef"], "n": s["n"], "yuzdelikler": s["yuzdelikler"], "adaylar": s["adaylar"],
                 "oneri": s["oneri"], "uyarilar": s["uyarilar"], "kural_esik": settings.RISK_EK_ONAY_ESIGI,
-                "ml_esik": settings.ML_RISK_ISARET_PUANI}, ensure_ascii=False, sort_keys=True))
+                "ml_esik": settings.ML_RISK_ISARET_PUANI, "onceki_model_skoru": onceki,
+                "son_egitim": egitim.isoformat() if egitim else None}, ensure_ascii=False, sort_keys=True))
             self._kayma_denetimi(o, s)
             return
         yz = s["yuzdelikler"]
