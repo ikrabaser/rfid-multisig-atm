@@ -537,12 +537,15 @@ Dokümandaki `manage.py` komutlarının ve `--seçenek`lerin gerçekten var oldu
 `settings.py` ile aynı kaldığını ve portların yalnızca `127.0.0.1`'e açıldığını denetler.
 
 **Modeller karışmasın (`ml_risk_esik`).** ML puanı, modelin eğitim skorlarının yüzdeliğidir; yani her model kendi eğitim dağılımına göre puanlar.
-Model yeniden eğitildiyse `--gun` penceresi iki farklı modelin puanını içerebilir ve yüzdelikler ile aday eşik tablosu anlamsızlaşır. Rapor bu
-durumda "N işlem son model eğitiminden önce, büyük olasılıkla başka bir modelle skorlandı" uyarısı verir (JSON'da `onceki_model_skoru`,
-`son_egitim`). `--son-modelle` bu işlemleri baştan dışarıda bırakır ve pencereyi son eğitimden başlatır; zincirde eğitim kaydı yoksa
-açık bir hatayla durur. Sınır: yalnızca SON eğitim tarihine bakılır; pencerede iki ya da daha fazla eğitim varsa aradakiler ayrılmaz,
-bu yüzden eşik seçmeden önce `--son-modelle` ile bakmak en güvenlisidir. İşlemin hangi modelle skorlandığı işlem satırında tutulmaz
-(tarihten çıkarılır); gerekirse ileride işleme model mührü yazılabilir.
+Model yeniden eğitildiyse `--gun` penceresi iki farklı modelin puanını içerebilir ve yüzdelikler ile aday eşik tablosu anlamsızlaşır.
+Hangi modelin skorladığı **kesin olarak** bilinir: her skor, hash zincirine `ml_risk_golge` olarak o anki modelin mührüyle yazılır
+(`model` alanı), rapor bu mührü son eğitim kaydının mührüyle karşılaştırır. Farklıysa uyarı "N işlem, zincir kaydına göre son eğitilen
+modelden farklı (başka bir modelle) skorlandı" der; aradaki modeller de ayrılır, yani pencerede birden çok eğitim olması sorun değildir.
+Zincir kaydı olmayan işlemler (örneğin kayıt yazılamamış) için yalnızca tahmin yapılabilir: tarihi son eğitimden önceyse "büyük olasılıkla
+başka bir modelle" denir ve ikisi ayrı sayılır. JSON'da `onceki_model_skoru` (toplam), `onceki_model_kesin` (zincirle kanıtlı olanlar),
+`disarida_birakilan` ve `son_egitim` alanları vardır. `--son-modelle` son modelden farklı olanları baştan dışarıda bırakır; zincirde eğitim
+kaydı yoksa açık bir hatayla durur. Sınır: bu ayrım zincirin bütünlüğüne dayanır (`log_dogrula` ile doğrulanır); zincirde kaydı olmayan
+işlemler yalnızca tarihle ayrılabildiği için eğitim anına yakın işlemlerde tahmin yanılabilir.
 
 **Makine okunur çıktı.** `ml_risk_durum`, `ml_risk_esik` ve `ml_risk_egit --dogrula` için `--json` tek satırlık JSON verir (izleme betiği ya da
 zamanlanmış kontrol için). Yalnızca sayılar, durum alanları ve mühür özeti içerir; işlem satırı, hesap adı ya da gerekçe metni içermez.
