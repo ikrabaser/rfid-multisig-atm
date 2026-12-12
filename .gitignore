@@ -20,3 +20,7 @@ arduino/test/test_sanitize
 arduino/test/sim_calistir
 arduino/test/kapsam_cikti/
 arduino/wokwi/proje/
+
+# ML risk modeli: ml_risk_egit ile uretilir, veriden turedigi icin commit edilmez
+backend/ml_risk_model.json
+backend/ml_risk_model.json.tmp
