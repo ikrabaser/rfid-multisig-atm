@@ -72,6 +72,38 @@ def son_egitim_zamani():
     return son.zaman if son else None
 
 
+def son_egitim_muhuru():
+    """Zincirdeki son eğitim kaydının model mührü (ilk 16 hane; `skorla`nın `muhur`u ve `ml_risk_golge` kaydındaki `model` ile aynı biçim), yoksa None."""
+    son = LogKaydi.objects.filter(olay_turu=EGITIM_OLAYI).order_by("-sira").first()
+    try:
+        return json.loads(son.veri).get("muhur", "")[:16] or None if son else None
+    except ValueError:
+        return None
+
+
+def skor_modelleri(islem_idleri, en_erken=None):
+    """{islem_id: model mührü (16 hane)}: her skor hash zincirine `ml_risk_golge` olarak o anki modelin mührüyle yazılır.
+
+    Kaydı olmayan işlem sözlükte yoktur (gölge mod kapalıyken skorlanmış ya da kayıt yazılamamış). `en_erken`, taranacak zincir
+    kayıtlarını zamana göre daraltır (işlem satırlarının en eski tarihinden biraz öncesi yeter). Yalnızca okur.
+    """
+    idler = set(islem_idleri)
+    if not idler:
+        return {}
+    kayitlar = LogKaydi.objects.filter(olay_turu=GOLGE_OLAYI)
+    if en_erken is not None:
+        kayitlar = kayitlar.filter(zaman__gte=en_erken)
+    sonuc = {}
+    for veri in kayitlar.values_list("veri", flat=True).iterator():
+        try:
+            kayit = json.loads(veri)
+        except ValueError:
+            continue
+        if kayit.get("islem_id") in idler and kayit.get("model"):
+            sonuc[kayit["islem_id"]] = kayit["model"]
+    return sonuc
+
+
 def modeli_yukle(yol=None):
     """(model, None) ya da (None, sebep). Dosya mührü ve zincirdeki son eğitim kaydı doğrulanır."""
     yol = str(yol or settings.ML_RISK_MODEL_YOLU)
