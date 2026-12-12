@@ -10,7 +10,9 @@ ETİKET YOKTUR: rapor tespit başarısını değil, bir eşiğin kaç alarm üre
 (banka/ml_risk/kalibrasyon.py). Önerilen değeri ML_RISK_ISARET_PUANI ile elle ayarlarsın; panelin "işaretledi" eşiği budur ve işlem kararına girmez.
 
 Model yeniden eğitildiyse pencere iki farklı modelin puanını karıştırabilir (puan, eğitim skorlarının yüzdeliğidir; her model kendi dağılımına
-göre puanlar). Rapor, son eğitimden ÖNCE skorlanan işlemlerin sayısını uyarı olarak yazar; `--son-modelle` bunları baştan dışarıda bırakır.
+göre puanlar). Hangi modelin skorladığı hash zincirindeki `ml_risk_golge` kaydından (model mührü) KESİN olarak okunur; kaydı olmayan işlemler
+için son eğitim tarihine göre tahmin edilir. Rapor, son modelden farklı modelle skorlananların sayısını uyarı olarak yazar; `--son-modelle`
+bunları baştan dışarıda bırakır.
 """
 import json
 from datetime import timedelta
@@ -43,13 +45,26 @@ class Command(BaseCommand):
             raise CommandError("--hedef 0 ile 1 arasında olmalı (örn. 0.02 = %2)")
         pencere = timezone.now() - timedelta(days=o["gun"])
         egitim = ml_golge.son_egitim_zamani()
-        if o["son_modelle"]:
-            if egitim is None:
-                raise CommandError("--son-modelle için zincirde model eğitim kaydı gerekir (önce ml_risk_egit çalıştır)")
-            pencere = max(pencere, egitim)
-        satirlar = list(Islem.objects.filter(
+        if o["son_modelle"] and egitim is None:
+            raise CommandError("--son-modelle için zincirde model eğitim kaydı gerekir (önce ml_risk_egit çalıştır)")
+        tum = list(Islem.objects.filter(
             ml_puan__isnull=False, olusturma__gte=pencere, tur__in=[Islem.Tur.CEKME, Islem.Tur.HAVALE],
-        ).values_list("ml_puan", "risk_skoru", "olusturma"))
+        ).values_list("id", "ml_puan", "risk_skoru", "olusturma"))
+        # Hangi modelle skorlandı: zincir kaydı kesin bilgidir; yoksa son eğitim tarihine göre tahmin edilir.
+        guncel = ml_golge.son_egitim_muhuru()
+        izler = ml_golge.skor_modelleri([i for i, *_ in tum], en_erken=min((z for *_, z in tum), default=pencere) - timedelta(minutes=5))
+        kesin_eski, tahmin_eski, satirlar = 0, 0, []
+        for i, ml_puani, kural_skoru, z in tum:
+            if guncel is not None and i in izler:
+                eski, kesin = izler[i] != guncel, True
+            else:
+                eski, kesin = bool(egitim and z < egitim), False
+            if eski and o["son_modelle"]:
+                continue
+            if eski:
+                kesin_eski, tahmin_eski = kesin_eski + kesin, tahmin_eski + (not kesin)
+            satirlar.append((ml_puani, kural_skoru, z))
+        disarida = len(tum) - len(satirlar)
         if not satirlar:
             if o["json"]:
                 self.stdout.write(json.dumps({"gun": o["gun"], "n": 0}, sort_keys=True))
@@ -58,16 +73,21 @@ class Command(BaseCommand):
             return
         ml, kural = [a for a, _, _ in satirlar], [b for _, b, _ in satirlar]
         s = kalibrasyon.analiz(ml, kural, settings.RISK_EK_ONAY_ESIGI, hedef_oran=o["hedef"])
-        onceki = sum(1 for _, _, z in satirlar if egitim and z < egitim)
+        onceki = kesin_eski + tahmin_eski
         if onceki:
-            s["uyarilar"].append(
-                f"{onceki} işlem son model eğitiminden ({timezone.localtime(egitim):%d.%m.%Y %H:%M}) önce, büyük olasılıkla başka bir modelle "
-                "skorlandı; puanlar iki farklı dağılımı karıştırıyor olabilir.")
+            parcalar = []
+            if kesin_eski:
+                parcalar.append(f"{kesin_eski} işlem, zincir kaydına göre son eğitilen modelden farklı (başka bir modelle) skorlandı")
+            if tahmin_eski:
+                parcalar.append(f"{tahmin_eski} işlem son model eğitiminden ({timezone.localtime(egitim):%d.%m.%Y %H:%M}) önce, "
+                                "büyük olasılıkla başka bir modelle skorlandı")
+            s["uyarilar"].append("; ".join(parcalar) + "; puanlar iki farklı dağılımı karıştırıyor olabilir.")
         if o["json"]:
             self.stdout.write(json.dumps({
                 "gun": o["gun"], "hedef": o["hedef"], "n": s["n"], "yuzdelikler": s["yuzdelikler"], "adaylar": s["adaylar"],
                 "oneri": s["oneri"], "uyarilar": s["uyarilar"], "kural_esik": settings.RISK_EK_ONAY_ESIGI,
-                "ml_esik": settings.ML_RISK_ISARET_PUANI, "onceki_model_skoru": onceki,
+                "ml_esik": settings.ML_RISK_ISARET_PUANI, "onceki_model_skoru": onceki, "onceki_model_kesin": kesin_eski,
+                "disarida_birakilan": disarida,
                 "son_modelle": o["son_modelle"], "son_egitim": egitim.isoformat() if egitim else None}, ensure_ascii=False, sort_keys=True))
             self._kayma_denetimi(o, s)
             return

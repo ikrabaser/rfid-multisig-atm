@@ -150,10 +150,10 @@ class EsikKomutuTestleri(Yardimci, TestCase):
         with self.assertRaises(CommandError):
             self.calistir("--json", "--kayma-hata")
 
-    def egitim_zamani_ayarla(self, gun_once):
+    def egitim_zamani_ayarla(self, gun_once, muhur="x" * 64):
         from . import hashlog, ml_golge
         from .models import LogKaydi
-        hashlog.kayit_ekle(ml_golge.EGITIM_OLAYI, {"muhur": "x" * 64, "ozellikler": [], "agac": 1, "tohum": 1})
+        hashlog.kayit_ekle(ml_golge.EGITIM_OLAYI, {"muhur": muhur, "ozellikler": [], "agac": 1, "tohum": 1})
         LogKaydi.objects.filter(olay_turu=ml_golge.EGITIM_OLAYI).update(zaman=timezone.now() - timedelta(days=gun_once))
 
     def test_son_egitimden_once_skorlanan_islemler_uyarilir(self):
@@ -222,6 +222,51 @@ class EsikKomutuTestleri(Yardimci, TestCase):
         veri = json.loads(self.calistir("--json", "--gun", "30", "--son-modelle"))
         self.assertEqual((veri["n"], veri["son_modelle"], veri["onceki_model_skoru"]), (1, True, 0))
         self.assertFalse(json.loads(self.calistir("--json", "--gun", "30"))["son_modelle"])
+
+    def zincirli_islem(self, ml, muhur, gun_once=1):
+        """Gölge kaydı zincire yazılmış (hangi modelle skorlandığı bilinen) işlem."""
+        from . import ml_golge
+        i = self.islem(0, ml, gun_once=gun_once)
+        ml_golge.kayit_yaz(i, {"puan": ml, "skor": 0.5, "gerekce": [], "muhur": muhur}, {"skor": 0, "karar": "GEC"})
+        return i
+
+    def test_zincir_kaydi_tarihten_once_gelir_ve_kesin_sayilir(self):
+        for p in range(1, 4):
+            self.zincirli_islem(p, "a" * 16)                    # eski modelle skorlandı, ama TARİHİ eğitimden sonra
+        for p in range(1, 3):
+            self.zincirli_islem(p, "b" * 16)                    # son modelle
+        self.egitim_zamani_ayarla(gun_once=10, muhur="b" * 64)  # tarih tek başına hiçbirini "eski" saymazdı
+        cikti = self.calistir()
+        self.assertIn("3 işlem, zincir kaydına göre son eğitilen modelden farklı", cikti)
+        self.assertNotIn("büyük olasılıkla", cikti)
+        veri = json.loads(self.calistir("--json"))
+        self.assertEqual((veri["n"], veri["onceki_model_skoru"], veri["onceki_model_kesin"]), (5, 3, 3))
+
+    def test_zincir_son_modeli_gosteriyorsa_tarih_eski_olsa_da_eski_sayilmaz(self):
+        self.zincirli_islem(40, "b" * 16, gun_once=5)           # eğitimden 2 gün ÖNCE ama zaten son modelle skorlanmış
+        self.egitim_zamani_ayarla(gun_once=3, muhur="b" * 64)
+        self.assertNotIn("başka bir modelle", self.calistir("--gun", "30"))
+
+    def test_son_modelle_zincire_gore_eski_modelin_islemlerini_disarida_birakir(self):
+        for p in range(1, 4):
+            self.zincirli_islem(p, "a" * 16)
+        for p in range(1, 3):
+            self.zincirli_islem(p, "b" * 16)
+        self.egitim_zamani_ayarla(gun_once=10, muhur="b" * 64)
+        veri = json.loads(self.calistir("--json", "--son-modelle"))
+        self.assertEqual((veri["n"], veri["disarida_birakilan"], veri["onceki_model_skoru"]), (2, 3, 0))
+        self.assertIn("2 skorlanan", self.calistir("--son-modelle"))
+
+    def test_zincirli_ve_zincirsiz_islemler_ayri_sayilir(self):
+        self.zincirli_islem(10, "a" * 16)                       # kesin: eski model
+        self.islem(0, 20, gun_once=5)                           # izi yok, tarihi eğitimden önce: tahmin
+        self.islem(0, 30, gun_once=1)                           # izi yok, tarihi eğitimden sonra: yeni
+        self.egitim_zamani_ayarla(gun_once=3, muhur="b" * 64)
+        cikti = self.calistir("--gun", "30")
+        self.assertIn("1 işlem, zincir kaydına göre", cikti)
+        self.assertIn("1 işlem son model eğitiminden", cikti)
+        self.assertIn("büyük olasılıkla", cikti)
+        self.assertEqual(json.loads(self.calistir("--json", "--gun", "30"))["onceki_model_skoru"], 2)
 
     def test_hicbir_sey_degismez(self):
         i = self.islem(0, 90)
