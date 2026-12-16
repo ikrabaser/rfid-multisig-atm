@@ -105,3 +105,41 @@ class DurumKomutuTestleri(Yardimci, TestCase):
             self.assertEqual(json.loads(self.calistir("--json"))["durum"], "model_yok")
             with self.assertRaises(CommandError):
                 self.calistir("--json", "--katı")
+
+    def islem_ve_iz(self, muhur=None):
+        i = Islem.objects.create(hesap=self.ali, tur="CEKME", tutar=10, durum=Islem.Durum.UYGULANDI, baslatan_uid="a0a0a001",
+                                 terminal="ATM-01", ml_puan=40, risk_skoru=0)
+        if muhur:
+            ml_golge.kayit_yaz(i, {"puan": 40, "skor": 0.5, "gerekce": [], "muhur": muhur}, {"skor": 0, "karar": "GEC"})
+
+    @override_settings(ML_RISK_MODU="golge")
+    def test_baska_modelle_skorlananlar_varsa_uyarir(self):
+        ml_golge.modeli_yaz(kucuk_model(), self.yol, {"kaynak": "sentetik", "olay_sayisi": 10})
+        with override_settings(ML_RISK_MODEL_YOLU=self.yol):
+            muhur = ml_golge.modeli_yukle(self.yol)[0].muhur()[:16]
+            self.islem_ve_iz(muhur)
+            self.islem_ve_iz("f" * 16)
+            self.islem_ve_iz()
+            cikti = self.calistir()
+            veri = json.loads(self.calistir("--json"))
+        self.assertIn("UYARI: 1 skor başka bir modelle üretildi", cikti)
+        self.assertIn("1 tanesi yüklü modelle, 1 tanesinin zincir kaydı yok", cikti)
+        self.assertEqual(veri["model_karisimi"], {"son_model": 1, "baska_model": 1, "izsiz": 1})
+
+    @override_settings(ML_RISK_MODU="golge")
+    def test_hepsi_yuklu_modelle_skorlandiysa_uyari_yok(self):
+        ml_golge.modeli_yaz(kucuk_model(), self.yol, {"kaynak": "sentetik", "olay_sayisi": 10})
+        with override_settings(ML_RISK_MODEL_YOLU=self.yol):
+            self.islem_ve_iz(ml_golge.modeli_yukle(self.yol)[0].muhur()[:16])
+            cikti = self.calistir()
+        self.assertNotIn("UYARI", cikti)
+        self.assertNotIn("zincir kaydı yok", cikti)
+
+    @override_settings(ML_RISK_MODU="golge")
+    def test_yalniz_izsiz_skor_varsa_bilgi_satiri_yazar(self):
+        ml_golge.modeli_yaz(kucuk_model(), self.yol, {"kaynak": "sentetik", "olay_sayisi": 10})
+        with override_settings(ML_RISK_MODEL_YOLU=self.yol):
+            self.islem_ve_iz()
+            cikti = self.calistir()
+        self.assertIn("1 skorun zincir kaydı yok", cikti)
+        self.assertNotIn("UYARI", cikti)

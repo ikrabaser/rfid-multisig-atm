@@ -4,7 +4,8 @@
   python manage.py ml_risk_durum --katı     model gölge modda kullanılamıyorsa sıfır olmayan çıkış kodu (betik/izleme için)
   python manage.py ml_risk_durum --json     aynı bilgi makine okunur JSON olarak (işlem satırları ve kişisel veri içermez)
 
-Gösterilenler: mod, model mührü ve zincirle eşleşme, eğitim kaynağı, son 7 günün kural/ML sayıları.
+Gösterilenler: mod, model mührü ve zincirle eşleşme, eğitim kaynağı, son 7 günün kural/ML sayıları ve bu skorların kaçının yüklü
+modelle üretildiği (zincirdeki gölge kayıtlarından; başka modelle skorlananlar varsa uyarır).
 """
 import json
 
@@ -49,6 +50,13 @@ class Command(BaseCommand):
         yaz(f"Son {d['pencere_gun']} gün: {s['uygun']} çekme/havale, {s['toplam']} tanesi ML ile skorlandı")
         if s["toplam"]:
             yaz(f"  ikisi de işaretledi {s['ikisi']}, yalnız ML {s['yalniz_ml']}, yalnız kural {s['yalniz_kural']}, hiçbiri {s['hicbiri']}")
+            m = d.get("model_karisimi")
+            if m and m["baska_model"]:
+                yaz(f"  UYARI: {m['baska_model']} skor başka bir modelle üretildi (zincir kaydına göre), {m['son_model']} tanesi yüklü modelle"
+                    + (f", {m['izsiz']} tanesinin zincir kaydı yok" if m["izsiz"] else "")
+                    + "; yüzdelikler karışık olabilir, eşik seçerken ml_risk_esik --son-modelle kullan.")
+            elif m and m["izsiz"]:
+                yaz(f"  {m['izsiz']} skorun zincir kaydı yok (hangi modelle üretildiği bilinemiyor), {m['son_model']} tanesi yüklü modelle")
         else:
             yaz("  Henüz skorlanan işlem yok; gölge mod açıkken çekme/havale oldukça dolar.")
 
@@ -60,4 +68,6 @@ class Command(BaseCommand):
         cikti = {k: d[k] for k in anahtarlar if k in d}
         if d.get("sayim"):
             cikti["sayim"] = dict(d["sayim"])
+        if d.get("model_karisimi"):
+            cikti["model_karisimi"] = dict(d["model_karisimi"])
         return cikti
