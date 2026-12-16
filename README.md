@@ -520,6 +520,11 @@ Model 30 günden eskiyse (`ML_ESKI_GUN`) komut ve panel "yeniden eğitmeyi düş
 çalışır ve hiçbir karar değişmez. Yeniden eğitmeden önce `ml_risk_egit --kaynak veritabani --kuru` ile kaç olayla ve hangi özellik
 dağılımıyla eğitileceğine bakılabilir (model dosyası ve zincir kaydı yazılmaz).
 
+`ml_risk_durum` ayrıca penceredeki skorların kaçının yüklü modelle üretildiğini gösterir (`model_karisimi` alanı: `son_model`, `baska_model`,
+`izsiz`). Bilgi, her skorla birlikte zincire yazılan `ml_risk_golge` kaydındaki model mührüdür; başka modelle skorlananlar varsa komut uyarır
+ve eşik seçerken `ml_risk_esik --son-modelle` kullanmayı önerir. `izsiz`, zincir kaydı bulunmayan skorlardır (hangi modelle üretildiği
+bilinemez). Yalnızca okur, karar etkilenmez.
+
 **Ayar denetimi.** `manage.py check` (ve `runserver`) ayar hatalarını uyarır, hiçbir şeyi değiştirmez ve işlem kararına girmez:
 `banka.W001` — `ML_RISK_MODU` tanınmayan bir değerdi (örn. `gölge`, `golgee`) ve sessizce `kapali` sayıldığı için ML hiç çalışmıyor;
 `banka.W002` — gölge mod açık ama model dosyası yok, skorlar boş kalacak (`ml_risk_egit` ile oluştur); `banka.W003` — sayısal bir
