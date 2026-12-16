@@ -104,6 +104,19 @@ def skor_modelleri(islem_idleri, en_erken=None):
     return sonuc
 
 
+def model_dagilimi(islem_idleri, guncel_muhur, en_erken=None):
+    """Skorlanmış işlemleri zincir kaydına göre böler: {"son_model": n, "baska_model": n, "izsiz": n}.
+
+    `guncel_muhur`: şu an yüklü modelin mührü (ilk 16 hane). `izsiz`, zincirde gölge kaydı bulunmayan işlemlerdir
+    (hangi modelle skorlandığı bilinemez). Yalnızca okur.
+    """
+    idler = list(islem_idleri)
+    izler = skor_modelleri(idler, en_erken=en_erken)
+    son = sum(1 for i in idler if izler.get(i) == guncel_muhur)
+    baska = sum(1 for i in idler if i in izler and izler[i] != guncel_muhur)
+    return {"son_model": son, "baska_model": baska, "izsiz": len(idler) - son - baska}
+
+
 def modeli_yukle(yol=None):
     """(model, None) ya da (None, sebep). Dosya mührü ve zincirdeki son eğitim kaydı doğrulanır."""
     yol = str(yol or settings.ML_RISK_MODEL_YOLU)

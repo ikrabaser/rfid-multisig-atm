@@ -65,3 +65,21 @@ class ModelIziTestleri(Yardimci, TestCase):
         model = kucuk_model()
         hashlog.kayit_ekle(ml_golge.EGITIM_OLAYI, {"muhur": model.muhur(), "ozellikler": [], "agac": 1, "tohum": 1})
         self.assertEqual(ml_golge.son_egitim_muhuru(), model.muhur()[:16])
+
+    def test_model_dagilimi_son_baska_ve_izsizi_ayirir(self):
+        i1, i2, i3, i4 = (self.islem() for _ in range(4))
+        self.golge_kaydi(i1, "b" * 16)
+        self.golge_kaydi(i2, "b" * 16)
+        self.golge_kaydi(i3, "a" * 16)          # i4'ün zincir kaydı yok
+        self.assertEqual(ml_golge.model_dagilimi([i1.id, i2.id, i3.id, i4.id], "b" * 16),
+                         {"son_model": 2, "baska_model": 1, "izsiz": 1})
+
+    def test_model_dagilimi_bos_istekte_sifir_doner(self):
+        self.assertEqual(ml_golge.model_dagilimi([], "b" * 16), {"son_model": 0, "baska_model": 0, "izsiz": 0})
+
+    def test_model_dagilimi_hicbir_sey_yazmaz(self):
+        i = self.islem()
+        self.golge_kaydi(i)
+        onceki = LogKaydi.objects.count()
+        ml_golge.model_dagilimi([i.id], "a" * 16)
+        self.assertEqual(LogKaydi.objects.count(), onceki)
