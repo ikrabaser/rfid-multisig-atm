@@ -71,6 +71,9 @@ def ml_karsilastirma():
     sayim["hicbiri"] = sayim["toplam"] - sayim["ikisi"] - sayim["yalniz_ml"] - sayim["yalniz_kural"]
     sayim["uygun"] = uygun.count()
     sonuc["sayim"] = sayim
+    # Penceredeki skorlar hangi modelle üretildi? Kesin bilgi zincirdeki gölge kayıtlarından gelir (karışmış dağılım uyarısı için).
+    sonuc["model_karisimi"] = ml_golge.model_dagilimi(
+        skorlu.values_list("id", flat=True), model.muhur()[:16], en_erken=pencere - timedelta(minutes=5))
 
     secim = skorlu.select_related("hesap").order_by("-id")
     sonuc["yalniz_ml"] = [{"islem": i, "etiket": "yalniz_ml"} for i in secim.filter(m & ~k)[:ML_LISTE_SAYISI]]
