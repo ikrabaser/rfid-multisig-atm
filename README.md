@@ -523,7 +523,8 @@ dağılımıyla eğitileceğine bakılabilir (model dosyası ve zincir kaydı ya
 `ml_risk_durum` ayrıca penceredeki skorların kaçının yüklü modelle üretildiğini gösterir (`model_karisimi` alanı: `son_model`, `baska_model`,
 `izsiz`). Bilgi, her skorla birlikte zincire yazılan `ml_risk_golge` kaydındaki model mührüdür; başka modelle skorlananlar varsa komut uyarır
 ve eşik seçerken `ml_risk_esik --son-modelle` kullanmayı önerir. `izsiz`, zincir kaydı bulunmayan skorlardır (hangi modelle üretildiği
-bilinemez). Yalnızca okur, karar etkilenmez.
+bilinemez). Yalnızca okur, karar etkilenmez. Panelin ML bölümü de aynı bilgiyi gösterir: başka modelle skorlanan varsa model satırında
+"N skor başka bir modelle üretildi: yüzdelikler karışık olabilir" notu çıkar (yalnızca zincir kaydıyla kanıtlananlar sayılır).
 
 **Ayar denetimi.** `manage.py check` (ve `runserver`) ayar hatalarını uyarır, hiçbir şeyi değiştirmez ve işlem kararına girmez:
 `banka.W001` — `ML_RISK_MODU` tanınmayan bir değerdi (örn. `gölge`, `golgee`) ve sessizce `kapali` sayıldığı için ML hiç çalışmıyor;
