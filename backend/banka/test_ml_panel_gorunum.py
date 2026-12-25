@@ -64,6 +64,25 @@ class MlPanelGorunumTestleri(_MlTabani):
         with override_settings(RISK_MOTORU_AKTIF=False):
             self.assertContains(self.panel(), 'id="ml-kural-kapali"')
 
+    def zincirli(self, muhur):
+        i = self.islem(0, 40)
+        ml_golge.kayit_yaz(i, {"puan": 40, "skor": 0.5, "gerekce": [], "muhur": muhur}, {"skor": 0, "karar": "GEC"})
+        return i
+
+    def test_baska_modelle_skorlananlar_varsa_panel_uyarir(self):
+        self.golge()
+        self.zincirli(ml_golge.modeli_yukle()[0].muhur()[:16])
+        self.zincirli("f" * 16)
+        r = self.panel()
+        self.assertContains(r, 'id="ml-model-karisik"')
+        self.assertContains(r, "1 skor başka bir modelle üretildi")
+
+    def test_hepsi_yuklu_modelle_skorlandiysa_model_uyarisi_yok(self):
+        self.golge()
+        self.zincirli(ml_golge.modeli_yukle()[0].muhur()[:16])
+        self.islem(0, 40)                                         # zincir kaydı yok: uyarı sayılmaz
+        self.assertNotContains(self.panel(), 'id="ml-model-karisik"')
+
     def test_nav_baglantisi_var(self):
         self.assertContains(self.panel(), 'href="#ml-risk"')
 
