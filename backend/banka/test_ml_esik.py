@@ -268,6 +268,30 @@ class EsikKomutuTestleri(Yardimci, TestCase):
         self.assertIn("büyük olasılıkla", cikti)
         self.assertEqual(json.loads(self.calistir("--json", "--gun", "30"))["onceki_model_skoru"], 2)
 
+    def test_karisim_hata_secenegi_baska_modelle_skorlanan_varsa_hata_verir(self):
+        for p in range(1, 4):
+            self.zincirli_islem(p, "a" * 16)
+        self.zincirli_islem(5, "b" * 16)
+        self.egitim_zamani_ayarla(gun_once=10, muhur="b" * 64)
+        self.assertIn("4 skorlanan", self.calistir())                         # seçenek yokken yalnız uyarı, hata yok
+        with self.assertRaises(CommandError) as hata:
+            self.calistir("--karisim-hata")
+        self.assertIn("3 işlem", str(hata.exception))
+        with self.assertRaises(CommandError):
+            self.calistir("--json", "--karisim-hata")
+
+    def test_karisim_hata_secenegi_karisim_yoksa_ya_da_son_modelle_ile_hata_vermez(self):
+        self.calistir("--karisim-hata")                                       # veri yok
+        for p in range(1, 4):
+            self.zincirli_islem(p, "a" * 16)
+        self.zincirli_islem(5, "b" * 16)
+        self.egitim_zamani_ayarla(gun_once=10, muhur="b" * 64)
+        self.assertIn("1 skorlanan", self.calistir("--son-modelle", "--karisim-hata"))   # eski model dışarıda bırakıldı
+        from . import ml_golge
+        for i in Islem.objects.all():
+            ml_golge.kayit_yaz(i, {"puan": 1, "skor": 0.1, "gerekce": [], "muhur": "b" * 16}, {"skor": 0, "karar": "GEC"})
+        self.calistir("--karisim-hata")                                       # son kayıtlar hep son modelden: karışım yok
+
     def test_hicbir_sey_degismez(self):
         i = self.islem(0, 90)
         once = Islem.objects.filter(id=i.id).values("ml_puan", "risk_skoru", "durum").get()

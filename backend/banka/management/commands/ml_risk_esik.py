@@ -4,6 +4,7 @@
   python manage.py ml_risk_esik --gun 30 --hedef 0.01
   python manage.py ml_risk_esik --json           aynı rapor makine okunur JSON olarak (yalnızca sayılar; işlem satırı içermez)
   python manage.py ml_risk_esik --son-modelle    yalnızca son model eğitiminden SONRA skorlanan işlemleri kullan (modeller karışmaz)
+  python manage.py ml_risk_esik --karisim-hata   pencerede başka modelle skorlanan işlem varsa raporu yazar, sıfır olmayan çıkış kodu verir
   python manage.py ml_risk_esik --kayma-hata     raporu yazar, eğitim verisinden kayma görürse sıfır olmayan çıkış kodu verir (zamanlanmış kontrol için)
 
 ETİKET YOKTUR: rapor tespit başarısını değil, bir eşiğin kaç alarm üreteceğini ve modelin bu veriye uyup uymadığını gösterir
@@ -35,6 +36,8 @@ class Command(BaseCommand):
                        help="Yalnızca son model eğitiminden sonra skorlanan işlemleri kullan (zincirde eğitim kaydı yoksa hata verir)")
         p.add_argument("--kayma-hata", action="store_true", dest="kayma_hata",
                        help="Kayma uyarısı varsa rapordan sonra hata ile çık (çıkış kodu 1)")
+        p.add_argument("--karisim-hata", action="store_true", dest="karisim_hata",
+                       help="Pencerede son modelden farklı modelle skorlanan işlem varsa rapordan sonra hata ile çık (çıkış kodu 1)")
         p.add_argument("--json", action="store_true", dest="json", help="Raporu JSON olarak ver (insan okur metin yerine)")
         p.add_argument("--hedef", type=float, default=0.02, help="İstenen en yüksek işaret oranı, 0-1 (varsayılan 0.02)")
 
@@ -90,6 +93,7 @@ class Command(BaseCommand):
                 "disarida_birakilan": disarida,
                 "son_modelle": o["son_modelle"], "son_egitim": egitim.isoformat() if egitim else None}, ensure_ascii=False, sort_keys=True))
             self._kayma_denetimi(o, s)
+            self._karisim_denetimi(o, onceki)
             return
         yz = s["yuzdelikler"]
         kapsam = f", yalnızca son model eğitiminden ({timezone.localtime(egitim):%d.%m.%Y %H:%M}) sonrası" if o["son_modelle"] else ""
@@ -107,6 +111,12 @@ class Command(BaseCommand):
             self.stdout.write(f"UYARI: {u}")
         self.stdout.write("Not: etiket olmadığı için bu rapor alarm hacmini ve veri kaymasını gösterir; yakalama başarısını göstermez.")
         self._kayma_denetimi(o, s)
+        self._karisim_denetimi(o, onceki)
+
+    @staticmethod
+    def _karisim_denetimi(o, onceki):
+        if o["karisim_hata"] and onceki:
+            raise CommandError(f"{onceki} işlem son modelden farklı bir modelle skorlandı: puanlar karışık, --son-modelle ile tekrar bak")
 
     @staticmethod
     def _kayma_denetimi(o, s):
