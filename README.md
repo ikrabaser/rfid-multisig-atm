@@ -484,8 +484,10 @@ python manage.py ml_risk_esik --gun 14 --hedef 0.01
 python manage.py ml_risk_esik --kayma-hata # kayma uyarısı varsa çıkış kodu 1 (zamanlanmış kontrol için)
 python manage.py ml_risk_esik --json       # aynı rapor JSON olarak (yüzdelikler, aday eşikler, öneri, uyarılar)
 python manage.py ml_risk_esik --son-modelle   # yalnızca son model eğitiminden sonra skorlanan işlemler (eski model puanları karışmaz)
+python manage.py ml_risk_esik --karisim-hata  # pencerede başka modelle skorlanan işlem varsa çıkış kodu 1
 python manage.py ml_risk_durum             # mod, model mührü, kaynak, model yaşı, son 7 günün sayıları
 python manage.py ml_risk_durum --katı      # gölge mod açıkken model kullanılamıyorsa çıkış kodu 1
+python manage.py ml_risk_durum --karisim-hata   # başka modelle skorlanan skor varsa çıkış kodu 1 (zincir kaydına göre)
 python manage.py ml_risk_durum --json      # aynı bilgi JSON (izleme betiği için; işlem satırı ve gerekçe içermez)
 $env:ML_RISK_MODU = "golge"; python manage.py runserver
 ```
@@ -555,7 +557,8 @@ işlemler yalnızca tarihle ayrılabildiği için eğitim anına yakın işlemle
 
 **Makine okunur çıktı.** `ml_risk_durum`, `ml_risk_esik` ve `ml_risk_egit --dogrula` için `--json` tek satırlık JSON verir (izleme betiği ya da
 zamanlanmış kontrol için). Yalnızca sayılar, durum alanları ve mühür özeti içerir; işlem satırı, hesap adı ya da gerekçe metni içermez.
-`--katı` / `--kayma-hata` ile birlikte kullanılınca JSON yine yazılır ve koşul bozulmuşsa çıkış kodu 1 olur. Geçersiz modelde
+`--katı` / `--kayma-hata` / `--karisim-hata` ile birlikte kullanılınca JSON yine yazılır ve koşul bozulmuşsa çıkış kodu 1 olur
+(`--karisim-hata`: penceredeki skorlardan biri bile başka modelle üretildiyse; zincir kaydı olmayan skorlar kanıtlanmış karışım sayılmaz). Geçersiz modelde
 `ml_risk_egit --dogrula --json` önce `{"gecerli": false, "sebep": ...}` yazar, sonra hata verir.
 
 **Command Center'da kural ve ML.** Panelin "Kural ve ML risk skoru" bölümü (menüde "Risk (ML)") son 7 günün skorlanan çekme ve
