@@ -143,3 +143,31 @@ class DurumKomutuTestleri(Yardimci, TestCase):
             cikti = self.calistir()
         self.assertIn("1 skorun zincir kaydı yok", cikti)
         self.assertNotIn("UYARI", cikti)
+
+    @override_settings(ML_RISK_MODU="golge")
+    def test_karisim_hata_secenegi_baska_modelle_skor_varsa_hata_verir(self):
+        ml_golge.modeli_yaz(kucuk_model(), self.yol, {"kaynak": "sentetik", "olay_sayisi": 10})
+        with override_settings(ML_RISK_MODEL_YOLU=self.yol):
+            muhur = ml_golge.modeli_yukle(self.yol)[0].muhur()[:16]
+            self.islem_ve_iz(muhur)
+            self.calistir("--karisim-hata")                           # karışım yok: hata yok
+            self.islem_ve_iz("f" * 16)
+            self.assertIn("UYARI", self.calistir())                   # seçenek yokken yalnız uyarı
+            with self.assertRaises(CommandError) as hata:
+                self.calistir("--karisim-hata")
+            with self.assertRaises(CommandError):
+                self.calistir("--json", "--karisim-hata")
+        self.assertIn("1 skor başka bir modelle", str(hata.exception))
+
+    @override_settings(ML_RISK_MODU="golge")
+    def test_karisim_hata_secenegi_izsiz_skorlarda_ve_model_yokken_hata_vermez(self):
+        with override_settings(ML_RISK_MODEL_YOLU=self.yol):
+            self.calistir("--karisim-hata")                           # model yok: karışım hesaplanmaz
+            ml_golge.modeli_yaz(kucuk_model(), self.yol, {"kaynak": "sentetik", "olay_sayisi": 10})
+            self.islem_ve_iz()                                        # zincir kaydı yok: kanıtlanmış karışım sayılmaz
+            self.calistir("--karisim-hata")
+            self.calistir("--json", "--karisim-hata")
+
+    def test_karisim_hata_secenegi_kapaliyken_hata_vermez(self):
+        self.calistir("--karisim-hata")
+        self.calistir("--json", "--karisim-hata")

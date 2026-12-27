@@ -2,6 +2,7 @@
 
   python manage.py ml_risk_durum
   python manage.py ml_risk_durum --katı     model gölge modda kullanılamıyorsa sıfır olmayan çıkış kodu (betik/izleme için)
+  python manage.py ml_risk_durum --karisim-hata   penceredeki skorlardan biri bile başka modelle üretildiyse sıfır olmayan çıkış kodu
   python manage.py ml_risk_durum --json     aynı bilgi makine okunur JSON olarak (işlem satırları ve kişisel veri içermez)
 
 Gösterilenler: mod, model mührü ve zincirle eşleşme, eğitim kaynağı, son 7 günün kural/ML sayıları ve bu skorların kaçının yüklü
@@ -21,6 +22,8 @@ class Command(BaseCommand):
         p.add_argument("--katı", "--kati", action="store_true", dest="kati",
                        help="Gölge mod açıkken model kullanılamıyorsa hata ile çık")
 
+        p.add_argument("--karisim-hata", action="store_true", dest="karisim_hata",
+                       help="Penceredeki skorlardan biri bile zincir kaydına göre başka modelle üretildiyse hata ile çık")
         p.add_argument("--json", action="store_true", dest="json", help="Çıktıyı JSON olarak ver")
 
     def handle(self, *args, **o):
@@ -29,6 +32,7 @@ class Command(BaseCommand):
             self.stdout.write(json.dumps(self._json(d), ensure_ascii=False, sort_keys=True))
             if o["kati"] and d["durum"] == "model_yok":
                 raise CommandError("ML gölge modu açık ama model kullanılamıyor")
+            self._karisim_denetimi(o, d)
             return
         yaz = self.stdout.write
         yaz(f"ML modu: {d['mod']}" + (" (hiçbir şey hesaplanmıyor)" if d["durum"] == "kapali" else ""))
@@ -59,6 +63,13 @@ class Command(BaseCommand):
                 yaz(f"  {m['izsiz']} skorun zincir kaydı yok (hangi modelle üretildiği bilinemiyor), {m['son_model']} tanesi yüklü modelle")
         else:
             yaz("  Henüz skorlanan işlem yok; gölge mod açıkken çekme/havale oldukça dolar.")
+        self._karisim_denetimi(o, d)
+
+    @staticmethod
+    def _karisim_denetimi(o, d):
+        baska = (d.get("model_karisimi") or {}).get("baska_model", 0)
+        if o["karisim_hata"] and baska:
+            raise CommandError(f"{baska} skor başka bir modelle üretildi (zincir kaydına göre): yüzdelikler karışık, eşik seçmeden önce ml_risk_esik --son-modelle ile bak")
 
     @staticmethod
     def _json(d):
