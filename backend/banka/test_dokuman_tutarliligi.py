@@ -45,3 +45,43 @@ class DokumanTutarliligiTestleri(SimpleTestCase):
                 if s not in parser_onbellek[ad]:
                     sorunlar.append(f"{dosya}:{no} manage.py {ad} {s}")
         self.assertEqual(sorunlar, [], "Dokümanda geçen ama komutta tanımlı olmayan seçenekler")
+
+
+def kodda_say(desen, *glob_listesi):
+    """Verilen dosyalarda satır başı desenini sayar (testleri çalıştırmadan, yalnızca kaynaktan)."""
+    toplam = 0
+    for kalip in glob_listesi:
+        for yol in sorted(KOK.glob(kalip)):
+            toplam += len(re.findall(desen, yol.read_text(encoding="utf-8"), flags=re.MULTILINE))
+    return toplam
+
+
+def dokumanda_oku(dosya, desen):
+    bulunan = re.findall(desen, (KOK / dosya).read_text(encoding="utf-8"))
+    assert len(bulunan) == 1, f"{dosya}: {desen!r} tam bir kez geçmeli, {len(bulunan)} kez geçiyor"
+    return int(bulunan[0])
+
+
+class DokumandakiTestSayilariTestleri(SimpleTestCase):
+    """Dokümanda yazan test sayıları koddaki test sayısıyla aynı mı? Test ekleyince sayıyı güncellemeyi unutmayı yakalar."""
+    IPUCU = " (testi ekleyince/silince doküman sayısını da güncelle)"
+
+    def test_python_test_sayisi(self):
+        yazan = dokumanda_oku("docs/proje-ozeti.md", r"\*\*(\d+) Python testi\*\*")
+        gercek = kodda_say(r"^    def test_", "backend/banka/test*.py")
+        self.assertEqual(yazan, gercek, "docs/proje-ozeti.md: Python test sayısı" + self.IPUCU)
+
+    def test_kopru_test_sayisi(self):
+        yazan = dokumanda_oku("README.md", r"(\d+) köprü testi")
+        gercek = kodda_say(r"^    def test_", "bridge/test_*.py")
+        self.assertEqual(yazan, gercek, "README.md: köprü test sayısı" + self.IPUCU)
+
+    def test_firmware_test_sayisi(self):
+        yazan = dokumanda_oku("docs/proje-ozeti.md", r"(\d+) testle PC'de")
+        gercek = kodda_say(r"^TEST\(", "arduino/test/test_*.cpp")
+        self.assertEqual(yazan, gercek, "docs/proje-ozeti.md: firmware test sayısı" + self.IPUCU)
+
+    def test_wasm_test_sayisi(self):
+        yazan = dokumanda_oku("README.md", r"wasm çekirdeği, (\d+) test")
+        gercek = kodda_say(r"^test\(", "backend/js_testleri/firmware_wasm.test.js")
+        self.assertEqual(yazan, gercek, "README.md: wasm test sayısı" + self.IPUCU)
