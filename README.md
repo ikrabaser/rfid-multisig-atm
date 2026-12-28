@@ -178,6 +178,10 @@ python manage.py runserver
 PostgreSQL kurmadan hızlıca denemek istersen (eşzamanlılık testleri atlanır): PowerShell'de `$env:DB_ENGINE="sqlite"` yaz ve
 aynı komutları çalıştır. Ortam değişkenleri tek yerde: `backend/.env.example`.
 
+Dokümanın koddan kopmaması da test edilir (`banka.test_dokuman_tutarliligi`): README ve proje özetindeki `manage.py` komutları ve
+seçenekleri gerçekten var mı, ve yazılı test sayıları (Python, köprü, firmware, wasm) koddaki sayıyla aynı mı. Test ekleyince ya da
+silince bu test hangi sayının güncellenmesi gerektiğini söyler.
+
 Gereken Django sürümü **5.1 veya üstü**, sürücü `psycopg` 3 (`requirements.txt`). `seed_demo` sahte UID'li demo
 müşteri/yetkili/politika, **nakit kasa hesabı** ve her terminale **banknot kasetleri** üretir, PIN'leri yazdırır
 (müşteriler `1234` / `4321`, yetkililer `1111`…`5555`). Gerçek kartlarının UID'sini admin panelinden (`/admin/`) gir.
@@ -1372,7 +1376,7 @@ yüzünden para iki kez çıkmaz). `HELLO|2` ile sürüm el sıkışması yapıl
 | `make -C arduino/test` | 51 firmware testi: akışlar, gürültü, fuzz, çerçeve vektörleri, açılış sayacı |
 | `make -C arduino/test sanitize` | Aynı testler ASan + UBSan altında |
 | `make -C arduino/test kapsam` | gcov satır kapsamı (terminal %97, bağlantı %98, çerçeve %100, açılış %100, metin %95) |
-| `python -m unittest discover -s bridge -p "test_*.py"` | 24 köprü testi; derlenmiş C++ firmware'i **gerçek `Oturum`** ile konuşturur |
+| `python -m unittest discover -s bridge -p "test_*.py"` | 34 köprü testi; derlenmiş C++ firmware'i **gerçek `Oturum`** ile konuşturur |
 | `cd backend && python manage.py test banka.test_gomulu_uctan_uca` | Firmware → köprü → Django → veritabanı; gürültülü hat, kaybolan cevap, yeniden başlatma |
 
 `arduino/araclar/avr_derle.sh` Arduino AVR çekirdeği ve gerçek kütüphanelerle ATmega328P için derler. Ölçüm (avr-gcc 7.3,
