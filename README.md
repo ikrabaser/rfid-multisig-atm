@@ -178,6 +178,12 @@ python manage.py runserver
 PostgreSQL kurmadan hızlıca denemek istersen (eşzamanlılık testleri atlanır): PowerShell'de `$env:DB_ENGINE="sqlite"` yaz ve
 aynı komutları çalıştır. Ortam değişkenleri tek yerde: `backend/.env.example`.
 
+**Tüm kontroller tek komutla.** Kök klasörden `python kontrol.py` sırayla Django sistem denetimini, migration farkı denetimini, Django
+testlerini, köprü testlerini ve (kuruluysa) C++ firmware ile WebAssembly çekirdek testlerini çalıştırır, sonda özet ve çıkış kodu verir
+(hepsi geçtiyse 0, biri başarısızsa 1). `--hizli` Django test paketini atlar, `--paralel 2` onu iki süreçte çalıştırır, `--liste`
+hiçbir şey çalıştırmadan adımları yazar, `--postgres` varsayılan `DB_ENGINE=sqlite` ayarını zorlamaz. `make`/`g++` ya da `node` kurulu
+değilse ilgili adım "atlandı" yazılır ve hata sayılmaz. Salt okunurdur; donanım gerekmez.
+
 Dokümanın koddan kopmaması da test edilir (`banka.test_dokuman_tutarliligi`): README ve proje özetindeki `manage.py` komutları ve
 seçenekleri gerçekten var mı, ve yazılı test sayıları (Python, köprü, firmware, wasm) koddaki sayıyla aynı mı. Test ekleyince ya da
 silince bu test hangi sayının güncellenmesi gerektiğini söyler.
