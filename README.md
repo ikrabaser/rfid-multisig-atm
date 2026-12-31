@@ -184,6 +184,10 @@ testlerini, köprü testlerini ve (kuruluysa) C++ firmware ile WebAssembly çeki
 hiçbir şey çalıştırmadan adımları yazar, `--postgres` varsayılan `DB_ENGINE=sqlite` ayarını zorlamaz. `make`/`g++` ya da `node` kurulu
 değilse ilgili adım "atlandı" yazılır ve hata sayılmaz. Salt okunurdur; donanım gerekmez.
 
+Belgelerde `kod biçiminde` geçen dosya adları ve Markdown bağlantı/görsel yolları da gerçek dosyalara gitmeli
+(`banka.test_dokuman_yollari`); taşınan ya da silinen bir dosyaya kalan eski gönderme testte görünür. Çalışma sırasında üretilen ve git'e
+girmeyen dosyalar (`.gitignore`'daki yollar) bu denetimden muaftır.
+
 Ortam değişkenleri `backend/.env.example` dosyasında tek yerde anlatılır ve `banka.test_env_ornegi` iki yönü de denetler: `settings.py`'nin
 okuduğu her değişken örnekte olmalı, örnekteki her değişken de `settings.py` tarafından okunmalı (silinmiş ya da adı değişmiş ayar
 kalmamalı). Anahtar/parola satırlarına örnekte değer yazılmaz.
