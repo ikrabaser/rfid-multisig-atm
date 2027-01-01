@@ -8,7 +8,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
-from . import baglam, izleme, services, terminal as terminal_modulu
+from . import baglam, izleme, services, standin, terminal as terminal_modulu
 from .hashlog import zinciri_dogrula
 from .services import IslemHatasi
 
@@ -43,6 +43,8 @@ def kopru_endpoint(fn):
                 sonuc = fn(govde, *args, **kwargs)
         except IslemHatasi as e:
             return _hata(e.mesaj, e.kod, **e.ekstra)
+        except standin.StandInHatasi as e:
+            return _hata(e.mesaj, e.kod)
         return JsonResponse({"ok": True, **sonuc})
 
     return sarmal
@@ -109,6 +111,12 @@ def log_dogrula(g):
 @kopru_endpoint
 def terminal_gunlugu(g):
     return terminal_modulu.gunluk_yukle(g.get("girdiler"), baglam.terminal())
+
+
+@kopru_endpoint
+def standin_belge(g):
+    """Terminale çevrimdışı (stand-in) belgesi verir; yetki açık değilse hata döner (köprü sessizce çevrimdışı moda geçmez)."""
+    return {"belge": standin.belge_uret(baglam.terminal())}
 
 
 @kopru_endpoint

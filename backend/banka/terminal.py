@@ -12,11 +12,12 @@ from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from . import standin
 from .hashlog import kayit_ekle
 from .models import Terminal, TerminalGunlukKaydi
 from .services import IslemHatasi
 
-IZINLI_OLAYLAR = {"cevrimdisi_istek", "cevrimdisi_basladi", "cevrimdisi_bitti"}
+IZINLI_OLAYLAR = {"cevrimdisi_istek", "cevrimdisi_basladi", "cevrimdisi_bitti", "standin_islem", "standin_teslim"}
 MAKS_GIRDI = 200
 KAYIT_ID_DESENI = re.compile(r"[0-9a-f]{32}")
 
@@ -72,4 +73,6 @@ def gunluk_yukle(girdiler, terminal_kodu):
             "zaman_guvenilir": guvenilir,
         })
         kabul += 1
+        if olay in ("standin_islem", "standin_teslim"):   # çevrimdışı çekme: sunucuda yeniden doğrulanır ve deftere işlenir
+            standin.gunluk_olayi(olay, kayit_id, zaman, veri, terminal_kodu)
     return {"kabul": kabul, "tekrar": tekrar, "red": red}
