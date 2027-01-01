@@ -8,6 +8,7 @@ backend/demir.txt
 .idea/
 .vscode/
 bridge/cevrimdisi_kuyruk.jsonl
+bridge/standin_belge.json*
 backend/sms_kutusu.jsonl
 backend/db_sim.sqlite3*
 backend/ml_risk_model.json*

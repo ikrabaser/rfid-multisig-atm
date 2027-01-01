@@ -43,8 +43,10 @@ import requests
 
 try:
     from cerceve import Oturum, eski_komut_mu, cerceve_mi
+    from standin import StandIn, YEREL_ID_TABANI
 except ImportError:                      # paket olarak (bridge.serial_bridge) ice aktarilirsa
     from .cerceve import Oturum, eski_komut_mu, cerceve_mi
+    from .standin import StandIn, YEREL_ID_TABANI
 
 ESLEME = str.maketrans({"ı": "i", "İ": "I", "ß": "ss"})
 TUR = {"C": "CEKME", "Y": "YATIRMA", "H": "HAVALE"}
@@ -55,10 +57,13 @@ YEREL_ADRESLER = {"127.0.0.1", "localhost", "::1"}
 GELISTIRME_ANAHTARI = "gelistirme-kopru-anahtari"      # backend/kasa/settings.py KOPRU_API_ANAHTARI varsayilaniyla ayni
 
 KUYRUK_VARSAYILAN = Path(__file__).with_name("cevrimdisi_kuyruk.jsonl")
+STANDIN_VARSAYILAN = Path(__file__).with_name("standin_belge.json")
 KUYRUK_MAKS = 1000            # dosya sismesin: en eski satirlar atilir
 CEVRIMDISI_BEKLEME_SN = 5     # sunucuya ulasilamayinca bu sure boyunca hic denemeden "kapali" de
 BOSALT_ARALIK_SN = 5
 ZAMAN_ASIMI = (2, 3.5)        # (baglanti, okuma) sn. Arduino'nun bekleme suresinden KISA olmali
+BELGE_DENEME_ARALIK_SN = 60   # stand-in belgesi yenilenemezse en erken bu sure sonra tekrar dene
+TESLIM_ADLARI = {"A": "ALINDI", "H": "ALINMADI", "S": "SIKISTI", "K": "EKSIK"}
 
 
 def ascii_yap(metin):
@@ -142,14 +147,18 @@ class Kuyruk:
 
 
 class Kopru:
-    def __init__(self, api, anahtar, ca_dosyasi=None, terminal="ATM-01", kuyruk_yolu=KUYRUK_VARSAYILAN):
+    def __init__(self, api, anahtar, ca_dosyasi=None, terminal="ATM-01", kuyruk_yolu=KUYRUK_VARSAYILAN, standin_yolu=None):
         self.api = api.rstrip("/")
+        self.standin = StandIn(standin_yolu) if standin_yolu else None   # cevrimdisi (stand-in) mod: yalnizca istenirse
+        self._standin_dolu = False                                        # gunlukte yuklenmemis stand-in satiri var mi
+        self._son_belge_denemesi = -BELGE_DENEME_ARALIK_SN
         self.oturum = requests.Session()
         self.oturum.headers.update({"X-Kopru-Anahtari": anahtar, "X-Terminal-Id": terminal})
         if ca_dosyasi:
             self.oturum.verify = ca_dosyasi  # ornegin mkcert'in rootCA.pem'i
         self.kuyruk = Kuyruk(kuyruk_yolu)
         self._kuyruk_dolu = not self.kuyruk.bos_mu()   # onceki calismadan kalan satirlar olabilir
+        self._standin_dolu = any(str(g.get("olay", "")).startswith("standin_") for g in self.kuyruk._oku())
         self._cevrimdisi = False
         self._cevrimdisi_basi = 0.0
         self._son_hata = 0.0
@@ -176,13 +185,17 @@ class Kopru:
     # ------------------------------------------------------------ cevrimdisi gunluk
 
     def _gunluk(self, olay, veri=None):
+        kimlik = uuid.uuid4().hex
         self.kuyruk.ekle({
-            "id": uuid.uuid4().hex,
+            "id": kimlik,
             "zaman": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "olay": olay,
             "veri": veri or {},
         })
         self._kuyruk_dolu = True
+        if olay.startswith("standin_"):
+            self._standin_dolu = True
+        return kimlik
 
     def _cevrimdisi_basladi(self):
         self._son_hata = time.monotonic()
@@ -219,6 +232,7 @@ class Kopru:
             grup = self.kuyruk.ilk(100)
             if not grup:
                 self._kuyruk_dolu = False
+                self._standin_dolu = False
                 return
             try:
                 r = self.oturum.post(f"{self.api}/api/terminal-gunlugu/", json={"girdiler": grup},
@@ -262,14 +276,78 @@ class Kopru:
         parca = satir.strip().split("|")
         komut = parca[0].upper()
         if not self._cevrimdisi:
-            self._kuyrugu_bosalt()  # onceki calismadan kalan satirlar varsa yukle
+            # onceki calismadan kalan satirlar varsa yukle; stand-in satiri varsa hemen (sunucu sayaci, cevrimdisi okutmayi once gormeli)
+            self._kuyrugu_bosalt(zorla=self._standin_dolu)
         try:
+            yerel = self._standin_yerel(komut, parca[1:])
+            if yerel is not None:
+                return yerel
+            if komut == "KART" and self.standin and not self._cevrimdisi:
+                self._belge_yenile()
             cevap = self._isle(komut, parca[1:])
+            if cevap.startswith("HATA|Sunucu kapali"):
+                self._cevrimdisi_istegi_kaydet(komut, parca[1:])
+                ozel = self._standin_cevrimdisi(komut, parca[1:])
+                if ozel is not None:
+                    return ozel
         except (IndexError, ValueError, KeyError):
             return hata("Gecersiz komut")
-        if cevap.startswith("HATA|Sunucu kapali"):
-            self._cevrimdisi_istegi_kaydet(komut, parca[1:])
         return cevap
+
+    # ------------------------------------------------------------ cevrimdisi (stand-in) mod
+
+    def _belge_yenile(self):
+        """Belge yok/bitti/yarisini gecti ise sunucudan yenisini ister (yalnizca cevrimiciyken, gunluk bosken)."""
+        if self._kuyruk_dolu or not self.standin.yenilenmeli_mi():
+            return
+        simdi = time.monotonic()
+        if simdi - self._son_belge_denemesi < BELGE_DENEME_ARALIK_SN:
+            return
+        self._son_belge_denemesi = simdi
+        r = self._post("/api/standin/belge/", {})
+        if r.get("ok") and isinstance(r.get("belge"), dict):
+            self.standin.belge_kaydet(r["belge"])
+
+    def _standin_cevrimdisi(self, komut, a):
+        """Sunucu kapaliyken KART/PIN: belgedeki imzali kart cevrimdisi kabul edilir (PIN dogrulanamaz, bkz. standin.py)."""
+        if not self.standin:
+            return None
+        if komut == "KART" and len(a) > 2 and self.standin.kart_dogrula(a[0].lower(), a[1], a[2]):
+            return "TIP|MUSTERI"
+        if komut == "PIN" and len(a) > 3 and self.standin.kart_dogrula(a[0].lower(), a[2], a[3]):
+            return f"GIRIS|{self.standin.giris(a[0].lower())}|Musteri"
+        return None
+
+    def _standin_yerel(self, komut, a):
+        """Yerel token/islem numarasiyla gelen komutlar sunucu geri gelmis olsa bile yerelde biter (sunucu bu kimlikleri tanimaz)."""
+        s = self.standin
+        if not s or not a:
+            return None
+        if komut in ("ISLEM", "BAKIYE", "PINDEGIS") and s.yerel_token_mu(a[0]):
+            if komut == "BAKIYE":
+                return hata("Cevrimdisi bakiye yok")
+            if komut == "PINDEGIS":
+                return hata("Cevrimdisi PIN degismez")
+            if a[1].upper() != "C":
+                return hata("Cevrimdisi sadece cekme")
+            sonuc, yerel, kayit = s.cekme(a[0], a[2], a[4] if len(a) > 4 else "")
+            if sonuc == "hata":
+                return hata(yerel)
+            if kayit:
+                s.kayit_baglandi(yerel, self._gunluk("standin_islem", kayit))
+            return f"TAMAM|Cevrimdisi|{yerel}|"
+        if komut == "TESLIM" and a[0].isdigit() and int(a[0]) >= YEREL_ID_TABANI:
+            durum = a[1].upper() if len(a) > 1 else ""
+            verilen = a[2] if len(a) > 2 else ""
+            sonuc, kayit_id, cevap = s.teslim(a[0], durum, verilen)
+            if sonuc == "hata":
+                return hata(kayit_id)
+            veri = {"kayit": kayit_id, "durum": TESLIM_ADLARI[durum]}
+            if verilen:
+                veri["verilen"] = verilen
+            self._gunluk("standin_teslim", veri)
+            return f"TESLIM|{cevap[0]}|{cevap[1]}"
+        return None
 
     def _isle(self, komut, a):
         if komut == "KART":
@@ -410,6 +488,10 @@ def main():
     ap.add_argument("--terminal", default=os.environ.get("KOPRU_TERMINAL", "ATM-01"),
                     help="Bu terminalin kodu (sunucuda kayitli olmali, ornegin ATM-01)")
     ap.add_argument("--kuyruk", default=str(KUYRUK_VARSAYILAN), help="Cevrimdisi gunluk dosyasi")
+    ap.add_argument("--standin", action="store_true", default=os.environ.get("KOPRU_STANDIN", "") in ("1", "true", "evet"),
+                    help="Cevrimdisi (stand-in) mod: sunucu kapaliyken belgedeki limitler icinde imzali kartla kucuk nakit cekme. "
+                         "Sunucuda STANDIN_ACIK de acik olmali")
+    ap.add_argument("--standin-dosyasi", default=str(STANDIN_VARSAYILAN), help="Stand-in belge/sayac durum dosyasi")
     ap.add_argument("--ca-dosyasi", help="Kendi imzali/mkcert sertifikasi icin kok sertifika (rootCA.pem)")
     ap.add_argument("--guvensiz-http", action="store_true",
                     help="Bu bilgisayar disindaki bir adrese DUZ HTTP ile baglanmaya izin ver (PIN acikta gider!)")
@@ -425,7 +507,8 @@ def main():
     uyari = anahtar_uyarisi(args.api, args.anahtar)
     if uyari:
         print(uyari, file=sys.stderr)
-    kopru = Kopru(args.api, args.anahtar, args.ca_dosyasi, args.terminal, args.kuyruk)
+    kopru = Kopru(args.api, args.anahtar, args.ca_dosyasi, args.terminal, args.kuyruk,
+                  standin_yolu=args.standin_dosyasi if args.standin else None)
     try:
         if args.konsol:
             konsol_dongusu(kopru, args.kati)
