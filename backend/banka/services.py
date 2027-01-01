@@ -14,7 +14,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F, Q, Sum
 from django.utils import timezone
 
-from . import (baglam, bildirim, bloke_butunlugu, kart_butunlugu, kart_imzasi, kilit, ledger, ml_golge, nakit, personel_butunlugu, risk,
+from . import (baglam, bildirim, bloke_butunlugu, kart_butunlugu, kart_imzasi, kilit, ledger, ml_golge, nakit, personel_butunlugu, provizyon, risk,
                politika_degisikligi, rbac)
 from .hashlog import kayit_ekle
 from .models import (Hesap, HesapHareketi, Islem, Kart, Onay, OnayTalebi, Personel, Politika,
@@ -236,7 +236,7 @@ def bakiye_sorgula(token):
     kart = _token_coz(token)
     kayit_ekle("bakiye_sorgu", {"hesap_no": kart.hesap.hesap_no})
     kart.hesap.refresh_from_db()
-    return {"bakiye": para(kart.hesap.bakiye)}
+    return {"bakiye": para(kart.hesap.bakiye), "kullanilabilir": para(provizyon.kullanilabilir(kart.hesap))}
 
 
 def _tutar_coz(tutar):
@@ -365,7 +365,7 @@ def _islem_kontrolleri(hesap, tur, tutar):
     """
     gereken, en_az = 0, int(Rol.GOREVLI)
     if tur in (Islem.Tur.CEKME, Islem.Tur.HAVALE):
-        if hesap.bakiye < tutar:
+        if provizyon.kullanilabilir(hesap) < tutar:   # bakiye - aktif provizyonlar
             kayit_ekle("islem_reddi_bakiye", {"hesap_no": hesap.hesap_no, "tur": tur, "tutar": para(tutar)})
             return ("Yetersiz bakiye", "bakiye", {}), gereken, en_az
         if tur == Islem.Tur.CEKME and _kasa_hesabi().bakiye < tutar:
@@ -468,6 +468,7 @@ def islem_baslat(token, tur, tutar, hedef_hesap_no=None, anahtar=None):
                         )
                         islem.durum = Islem.Durum.ONAY_BEKLIYOR
                         islem.save(update_fields=["durum"])
+                        provizyon.onay_icin_ac(islem)   # onaylar toplanirken para baska yerde harcanamasin
                         kayit_ekle("talep_acildi", {
                             "talep_id": talep.id, "islem_id": islem.id, "tur": tur, "tutar": para(tutar),
                             "hesap_no": hesap.hesap_no, "gereken_onay": gereken, "en_az_rol": en_az,
@@ -480,6 +481,7 @@ def islem_baslat(token, tur, tutar, hedef_hesap_no=None, anahtar=None):
             bildirim.risk_reddi(kart.hesap.musteri, risk_sonucu["karar"] == "BLOKE")   # commit sonrasi
         raise IslemHatasi(hata[0], hata[1], **hata[2])
     if talep is None:
+        islem_bildirimleri(islem)   # commit sonrasi; hata verirse islemi bozmaz
         return {"durum": "uygulandi", "islem_id": islem.id, "bakiye": para(hesap.bakiye),
                 "basarili": islem.durum == Islem.Durum.UYGULANDI, "tekrar": False,
                 "dagitim": islem.dagitim_plani}
@@ -512,7 +514,7 @@ def _uygula(islem):
     if islem.tur == Islem.Tur.CEKME:
         if kasa_id is None:
             basarisizlik = "kasa hesabı yok"
-        elif kaynak.bakiye < tutar:
+        elif provizyon.kullanilabilir(kaynak, haric_islem=islem) < tutar:   # islemin kendi provizyonu sayilmaz
             basarisizlik = "yetersiz bakiye"
         elif kilitli[kasa_id].bakiye < tutar:
             basarisizlik = "kasada nakit yok"
@@ -520,7 +522,7 @@ def _uygula(islem):
         if kasa_id is None:
             basarisizlik = "kasa hesabı yok"
     elif islem.tur == Islem.Tur.HAVALE:
-        if kaynak.bakiye < tutar:
+        if provizyon.kullanilabilir(kaynak, haric_islem=islem) < tutar:
             basarisizlik = "yetersiz bakiye"
 
     plan = None
@@ -535,6 +537,7 @@ def _uygula(islem):
         islem.tamamlanma = simdi()
         islem.save(update_fields=["durum", "tamamlanma"])
         kayit_ekle("islem_basarisiz", {"islem_id": islem.id, "sebep": basarisizlik})
+        provizyon.islem_icin_kapat(islem, "SERBEST", "provizyon_serbest")
         return False
 
     if islem.tur == Islem.Tur.CEKME:
@@ -560,12 +563,22 @@ def _uygula(islem):
         islem.teslim = Islem.Teslim.BEKLIYOR  # paranin fiilen verilmesi terminalden bildirilecek
         islem.dagitim_plani = nakit.plan_yaz(plan or {})
     islem.save(update_fields=["durum", "tamamlanma", "teslim", "dagitim_plani"])
+    provizyon.islem_icin_kapat(islem, "TAHSIL", "provizyon_islem_uygulandi")   # onay provizyonu varsa kapanir
     kayit_ekle("islem_uygulandi", {
         "islem_id": islem.id, "tur": islem.tur, "tutar": para(tutar),
         "hesap_no": kaynak.hesap_no, "yeni_bakiye": para(kaynak.bakiye),
         "hedef_hesap_id": islem.hedef_hesap_id, "dagitim": islem.dagitim_plani,
     })
     return True
+
+
+def islem_bildirimleri(islem):
+    """Uygulanmis (commit edilmis) musteri islemi icin musterinin kendi telefonuna SMS. Hic bir zaman hata firlatmaz."""
+    try:
+        bildirim.islem_sms(Islem.objects.select_related("hesap__musteri", "hedef_hesap__musteri").get(id=islem.id))
+    except Exception:
+        import logging
+        logging.getLogger("banka.services").exception("Islem SMS'i gonderilemedi")
 
 
 # ------------------------------------------------------------------ ters kayit / teslim
@@ -613,6 +626,66 @@ def _ters_kayit_uygula(orijinal, neden, tutar=None, teslim=None):
         "yeni_bakiye": para(musteri.bakiye),
     })
     return ters
+
+
+# ------------------------------------------------------------------ elle ters kayit (dort goz)
+
+def elle_ters_kayit_uygun_mu(islem):
+    """None (uygun) ya da (mesaj, kod). Yazmaz.
+
+    Yalnizca uygulanmis HAVALE ve YATIRMA elle ters kaydedilebilir. Nakit cekme bu yoldan geri alinmaz: paranin
+    fiilen verilip verilmedigi teslim akisiyla (teslim_bildir / NAKIT_COZ) belirlenir; verilmis nakit "geri yazilamaz".
+    """
+    if islem is None or islem.tur not in ledger.ELLE_TERS_TURLERI or islem.durum != Islem.Durum.UYGULANDI:
+        return ("Elle ters kayıt yalnızca uygulanmış havale ve yatırma için yapılır (nakit çekme teslim akışıyla geri alınır)", "tur")
+    if Islem.objects.filter(ters_islem=islem).exists():
+        return ("Bu işlem zaten ters kaydedilmiş", "zaten")
+    return None
+
+
+def _elle_ters_kayit_islemi(islem_id, neden, yapan, gerekce, ek=None):
+    """Uygulanmis havale/yatirmayi, orijinal satirlara DOKUNMADAN, ters borc/alacak satirlariyla geri alir.
+
+    transaction.atomic() icinde ve zincir kilidi alinmis olarak cagrilir. (hata, ters) doner; hata (mesaj, kod) ise
+    hicbir sey yazilmamistir. Ters satirlarin bakiyesini DUSUREN tarafi yeterli bakiye ister (havale parasi hedefte
+    harcanmis olabilir; o durumda ters kayit reddedilir, bakiye negatife dusurulmez). `ek`, log kaydina eklenir.
+    """
+    orijinal = Islem.objects.select_for_update().select_related("hesap").filter(id=islem_id).first()
+    hata = elle_ters_kayit_uygun_mu(orijinal)
+    if hata:
+        return hata, None
+    if neden not in ledger.ELLE_TERS_NEDENLERI:
+        return ("Geçersiz ters kayıt nedeni", "neden"), None
+    hareketler = list(HesapHareketi.objects.filter(islem=orijinal).order_by("id"))
+    if not hareketler:
+        return ("İşlemin defter satırı yok", "defter"), None
+    kilitli = {h.id: h for h in Hesap.objects.select_for_update().filter(
+        id__in={h.hesap_id for h in hareketler}).order_by("id")}
+    Y = HesapHareketi.Yon
+    tersi = {Y.BORC: Y.ALACAK, Y.ALACAK: Y.BORC}
+    for h in hareketler:
+        hesap = kilitli[h.hesap_id]
+        if ledger.etki(hesap, tersi[h.yon]) < 0 and hesap.bakiye < h.tutar:
+            return (f"{hesap.hesap_no} hesabında ters kayıt için yeterli bakiye yok (para harcanmış olabilir)", "bakiye"), None
+
+    ters = Islem.objects.create(
+        hesap=orijinal.hesap, tur=Islem.Tur.TERS_KAYIT, tutar=orijinal.tutar, baslatan_uid=orijinal.baslatan_uid,
+        ters_islem=orijinal, ters_neden=neden, terminal=baglam.terminal(),
+    )
+    for h in hareketler:
+        ledger.hareket_ekle(ters, kilitli[h.hesap_id], tersi[h.yon], h.tutar)
+    for hesap in kilitli.values():
+        hesap.save(update_fields=["bakiye"])
+    ters.durum = Islem.Durum.UYGULANDI
+    ters.tamamlanma = simdi()
+    ters.save(update_fields=["durum", "tamamlanma"])
+    kayit_ekle("ters_kayit", {
+        "orijinal_islem_id": orijinal.id, "ters_islem_id": ters.id, "tutar": para(orijinal.tutar),
+        "orijinal_tutar": para(orijinal.tutar), "neden": neden, "hesap_no": orijinal.hesap.hesap_no,
+        "yeni_bakiye": para(kilitli[orijinal.hesap_id].bakiye), "manuel": True, "yapan": yapan[:60],
+        "gerekce": gerekce[:200], **(ek or {}),
+    })
+    return None, ters
 
 
 def _stok_isle(islem, planlanan, verilen, kutuya, kasete_geri=None):
@@ -968,6 +1041,7 @@ def _suresi_dolduysa_kapat(talep):
         talep.islem.tamamlanma = simdi()
         talep.islem.save(update_fields=["durum", "tamamlanma"])
         kayit_ekle("talep_suresi_doldu", {"talep_id": talep.id, "islem_id": talep.islem_id})
+        provizyon.islem_icin_kapat(talep.islem, "SURESI_DOLDU", "provizyon_suresi_doldu")
         return True
     return False
 
@@ -1022,6 +1096,7 @@ def suresi_dolanlari_kapat():
         durum=OnayTalebi.Durum.BEKLIYOR, son_tarih__lt=simdi()
     ).values_list("id", flat=True):
         talep_durumu(talep_id)
+    provizyon.suresi_dolanlari_kapat()
     belirsizleri_isaretle()
 
 
@@ -1041,7 +1116,7 @@ def onay_karar(talep_id, uid, pin, karar, imza=None):
     personel_butunlugunu_dogrula()
     personel = personel_dogrula(uid, pin, imza)  # atomic disinda: hatali PIN sayaci kalici olsun
     hata = None
-    kasa_acildi = None
+    kasa_acildi = uygulanan = None
     with transaction.atomic():
         kilit.zincir_kilidi()
         talep = (OnayTalebi.objects.select_for_update().select_related("islem")
@@ -1070,6 +1145,7 @@ def onay_karar(talep_id, uid, pin, karar, imza=None):
                 islem.tamamlanma = simdi()
                 islem.save(update_fields=["durum", "tamamlanma"])
                 kayit_ekle("talep_reddedildi", {"talep_id": talep.id, "personel_id": personel.id})
+                provizyon.islem_icin_kapat(islem, "SERBEST", "provizyon_serbest")
             else:
                 Onay.objects.create(talep=talep, personel=personel, karar=karar)
                 kayit_ekle("onay_verildi", {"talep_id": talep.id, "personel_id": personel.id,
@@ -1085,10 +1161,14 @@ def onay_karar(talep_id, uid, pin, karar, imza=None):
                     talep.save(update_fields=["durum"])
                     if basarili and islem.tur == Islem.Tur.KASA_ACMA:
                         kasa_acildi = islem
+                    elif basarili:
+                        uygulanan = islem
         ozet = _ozet(talep)
 
     if kasa_acildi:
         bildirim.kasa_acildi(kasa_acildi)  # commit sonrasi
+    if uygulanan:
+        islem_bildirimleri(uygulanan)
     if hata:
         raise IslemHatasi(hata[0], hata[1], **ozet)
     return ozet

@@ -6,7 +6,7 @@ boşa gider. Bu yüzden aşağıdaki işlemler doğrudan değiştirilemez; bir k
 ağırlığına göre 1-3 BAŞKA kullanıcı onaylar (checker), son onayda uygulanır:
 
     PERSONEL_EKLE, PERSONEL_ROL, PERSONEL_DURUM, PERSONEL_PIN_SIFIRLA, BLOKE_KALDIR, GUNLUK_LIMIT, TERMINAL_DURUM,
-    KART_TANIMLA, KART_PIN_SIFIRLA, MUSTERI_TELEFON, NAKIT_COZ
+    KART_TANIMLA, KART_PIN_SIFIRLA, MUSTERI_TELEFON, NAKIT_COZ, ELLE_TERS_KAYIT
 
 Kurallar (politika değişikliğindekilerle aynı): talep eden kendi talebini onaylayamaz, aynı kullanıcı iki kez
 sayılmaz, herhangi bir onaylayan reddedebilir, süresi dolan talep düşer, aynı hedef için tek bekleyen talep olur.
@@ -31,7 +31,7 @@ from django.core.validators import validate_email
 from django.db import transaction
 from django.utils import timezone
 
-from . import bildirim, bloke_butunlugu, kart_butunlugu, nakit, personel_butunlugu, services
+from . import bildirim, bloke_butunlugu, kart_butunlugu, ledger, nakit, personel_butunlugu, services
 from .hashlog import kayit_ekle
 from .kilit import zincir_kilidi
 from .models import Hesap, Islem, Kart, Musteri, Personel, Rol, Terminal, YonetimOyu, YonetimTalebi, uid_duzelt
@@ -41,7 +41,7 @@ UID_DESENI = re.compile(r"[0-9a-f]{8,20}")
 TELEFON_DESENI = re.compile(r"\+?\d{10,15}")
 PERSONEL_TURLERI = {T.PERSONEL_EKLE, T.PERSONEL_ROL, T.PERSONEL_DURUM, T.PERSONEL_PIN_SIFIRLA}
 KART_TURLERI = {T.KART_TANIMLA, T.KART_PIN_SIFIRLA}
-BAGLAMLI_TURLER = {T.NAKIT_COZ}   # uygulayici talebin kendisini de ister (yapan/onaylayanlar logda gorunsun)
+BAGLAMLI_TURLER = {T.NAKIT_COZ, T.ELLE_TERS_KAYIT}   # uygulayici talebin kendisini de ister (yapan/onaylayanlar logda gorunsun)
 
 
 class YonetimHatasi(Exception):
@@ -463,6 +463,36 @@ def _uygula_nakit_coz(veri, talep):
     return {"ters_kayit": ters}
 
 
+def _hazirla_elle_ters_kayit(ham):
+    """Uygulanmış havale/yatırmayı elle ters kaydetme talebi (hatalı/çift işlem, müşteri itirazı)."""
+    islem_id = _int(ham.get("islem_id"), "İşlem no")
+    neden = str(ham.get("neden") or "").strip().upper()
+    if neden not in ledger.ELLE_TERS_NEDENLERI:
+        raise YonetimHatasi("Neden " + ", ".join(ledger.ELLE_TERS_NEDENLERI) + " olmalı", "gecersiz")
+    islem = Islem.objects.select_related("hesap").filter(id=islem_id).first()
+    hata = services.elle_ters_kayit_uygun_mu(islem)
+    if hata:
+        raise YonetimHatasi(*hata)
+    buyuk = islem.tutar >= settings.ELLE_TERS_KAYIT_BUYUK_TUTAR
+    return {
+        "veri": {"islem_id": islem.id, "neden": neden, "tutar": f"{islem.tutar:.2f}"},
+        "ozet": f"İşlem #{islem.id} ({islem.get_tur_display()}, {islem.tutar:,.2f} TL) elle ters kaydet: {ledger.ELLE_TERS_NEDENLERI[neden]}",
+        "gereken": _onay("ELLE_TERS_KAYIT_BUYUK" if buyuk else "ELLE_TERS_KAYIT"),
+        "hedef": f"ters_kayit:{islem.id}",
+    }
+
+
+def _uygula_elle_ters_kayit(veri, talep):
+    onaylayanlar = sorted(o.kullanici.get_username()
+                          for o in talep.oylar.filter(karar=YonetimOyu.Karar.ONAY).select_related("kullanici"))
+    hata, ters = services._elle_ters_kayit_islemi(
+        veri["islem_id"], veri["neden"], f"talep#{talep.id}:{talep.talep_eden.get_username()}", talep.gerekce,
+        ek={"talep_id": talep.id, "onaylayanlar": ",".join(onaylayanlar)})
+    if hata:
+        raise YonetimHatasi(*hata)
+    return {"ters_kayit": ters}
+
+
 ISLEYICILER = {
     T.PERSONEL_EKLE: (_hazirla_personel_ekle, _uygula_personel_ekle),
     T.PERSONEL_ROL: (_hazirla_personel_rol, _uygula_personel_rol),
@@ -475,6 +505,7 @@ ISLEYICILER = {
     T.KART_PIN_SIFIRLA: (_hazirla_kart_pin_sifirla, _uygula_kart_pin_sifirla),
     T.MUSTERI_TELEFON: (_hazirla_musteri_telefon, _uygula_musteri_telefon),
     T.NAKIT_COZ: (_hazirla_nakit_coz, _uygula_nakit_coz),
+    T.ELLE_TERS_KAYIT: (_hazirla_elle_ters_kayit, _uygula_elle_ters_kayit),
 }
 
 

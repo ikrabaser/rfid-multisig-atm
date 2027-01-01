@@ -14,7 +14,7 @@ from django.conf import settings
 from django.core.mail import send_mail
 from django.utils import timezone
 
-from . import sms
+from . import ledger, sms
 from .hashlog import kanonik_json, kayit_ekle
 from .models import Bildirim, Islem, LogKaydi, Personel, Rol
 
@@ -144,7 +144,10 @@ def ters_kayit(ters):
     """Para teslim edilmediği için işlem ters kaydedildi: müdür yardımcısı ve üstüne bilgi."""
     orijinal = ters.ters_islem
     konu = f"Ters kayıt: işlem #{orijinal.id}"
-    if ters.tutar != orijinal.tutar:  # eksik verme: yalnizca fark iade edildi
+    if ters.ters_neden in ledger.ELLE_TERS_NEDENLERI:   # dört gözlü elle ters kayıt (havale/yatırma)
+        metin = (f"İşlem #{orijinal.id} ({orijinal.get_tur_display()}, {tl(orijinal.tutar)}, hesap {orijinal.hesap.hesap_no}) "
+                 f"dört göz onayıyla elle ters kaydedildi. Neden: {ledger.ELLE_TERS_NEDENLERI[ters.ters_neden]}.")
+    elif ters.tutar != orijinal.tutar:  # eksik verme: yalnizca fark iade edildi
         metin = (f"İşlem #{orijinal.id} ({tl(orijinal.tutar)}, hesap {orijinal.hesap.hesap_no}) eksik verildi; "
                  f"fark {tl(ters.tutar)} iade (ters kayıt) edildi. Neden: {ters.ters_neden}. "
                  f"Terminal: {orijinal.terminal or '-'}.")
@@ -215,6 +218,71 @@ def risk_reddi(musteri, bloke):
         )
     except Exception:
         log.exception("Risk bildirimi kaydedilemedi")
+
+
+def _musteriye_sms(musteri, konu, metin, olay):
+    """Müşterinin kendi telefonuna SMS + Bildirim kaydı (ayar kapalıysa ya da telefon yoksa hiçbir şey yapmaz)."""
+    if not settings.ISLEM_SMS_ACIK or not musteri or not musteri.telefon:
+        return False
+    try:
+        sms.gonder(musteri.telefon, metin)
+        Bildirim.objects.create(kanal=Bildirim.Kanal.SMS, durum=Bildirim.Durum.SIMULASYON, alici=musteri.ad,
+                                adres=musteri.telefon, konu=konu, metin=metin, olay=olay)
+        return True
+    except Exception:
+        log.exception("Musteri SMS'i kaydedilemedi")
+        return False
+
+
+def _kullanilabilir(hesap):
+    from . import provizyon
+    hesap.refresh_from_db()
+    return tl(provizyon.kullanilabilir(hesap))
+
+
+def islem_sms(islem):
+    """Uygulanan çekme/yatırma/havale: hesap sahibine, havalede ayrıca alıcıya. Hesap no maskelidir, PIN/UID yazılmaz."""
+    from .dekont import maske
+    if islem.durum != Islem.Durum.UYGULANDI or islem.tur not in (Islem.Tur.CEKME, Islem.Tur.YATIRMA, Islem.Tur.HAVALE):
+        return
+    if islem.tutar < settings.ISLEM_SMS_ESIGI:
+        return
+    h = islem.hesap
+    if islem.tur == Islem.Tur.HAVALE:
+        metin = (f"{maske(h.hesap_no)} hesabınızdan {maske(islem.hedef_hesap.hesap_no)} hesabına {tl(islem.tutar)} havale yapıldı. "
+                 f"Kullanılabilir bakiye: {_kullanilabilir(h)}.")
+        _musteriye_sms(h.musteri, "Havale", metin, "islem_sms")
+        alici = islem.hedef_hesap
+        _musteriye_sms(alici.musteri, "Gelen havale",
+                       f"{maske(alici.hesap_no)} hesabınıza {maske(h.hesap_no)} hesabından {tl(islem.tutar)} havale geldi. "
+                       f"Kullanılabilir bakiye: {_kullanilabilir(alici)}.", "islem_sms")
+        return
+    metin = f"{maske(h.hesap_no)} hesabınızdan {tl(islem.tutar)} çekildi." if islem.tur == Islem.Tur.CEKME else \
+        f"{maske(h.hesap_no)} hesabınıza {tl(islem.tutar)} yatırıldı."
+    _musteriye_sms(h.musteri, "Para çekme" if islem.tur == Islem.Tur.CEKME else "Para yatırma",
+                   f"{metin} Kullanılabilir bakiye: {_kullanilabilir(h)}.", "islem_sms")
+
+
+def provizyon_acildi(p):
+    """Elle açılan provizyon: müşteri, paranın ayrıldığını (harcanamaz olduğunu) bilsin."""
+    from .dekont import maske
+    h = p.hesap
+    _musteriye_sms(h.musteri, "Provizyon",
+                   f"{maske(h.hesap_no)} hesabınızda {tl(p.tutar)} provizyon (ön blokaj) açıldı: {p.aciklama}. "
+                   f"Kullanılabilir bakiye: {_kullanilabilir(h)}.", "provizyon_sms")
+
+
+def standin_uyarisi(kayit):
+    """Stand-in işleminde sorun (limit aşımı, imza, sayaç, risk üstlenme): müdür yardımcısı ve üstüne bilgi."""
+    if kayit.durum == "REDDEDILDI":
+        ozet = f"REDDEDİLDİ ({kayit.neden})"
+    elif kayit.durum == "RISK_USTLENILDI":
+        ozet = f"RİSK ÜSTLENİLDİ: para verildi ama borçlandırılamadı ({kayit.neden})"
+    else:
+        ozet = f"uyarı: {kayit.uyarilar}"
+    metin = (f"Çevrimdışı (stand-in) çekme {ozet}. Kart {kayit.kart_uid or '-'}, {tl(kayit.tutar)}, "
+             f"belge {kayit.belge.belge_id[:8] if kayit.belge_id else '-'}.")
+    return yetkililere_bildir("standin_uyari", "Stand-in işlem uyarısı", metin, en_az_rol=Rol.MUDUR_YRD)
 
 
 def pin_degisti(musteri):

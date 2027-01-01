@@ -17,6 +17,11 @@ from .models import Hesap, HesapHareketi, Islem, Kaset
 MUSTERI_ISLEMLERI = (Islem.Tur.CEKME, Islem.Tur.YATIRMA, Islem.Tur.HAVALE, Islem.Tur.TERS_KAYIT)  # defter satiri yazan islemler
 
 
+# Elle (dört gözlü) ters kayıt: yalnızca havale ve yatırma, yalnızca bu nedenlerle (nakit çekme teslim akışıyla geri alınır)
+ELLE_TERS_TURLERI = (Islem.Tur.HAVALE, Islem.Tur.YATIRMA)
+ELLE_TERS_NEDENLERI = {"HATALI_ISLEM": "Hatalı işlem", "MUSTERI_ITIRAZI": "Müşteri itirazı", "CIFT_ISLEM": "Çift işlem"}
+
+
 def _para(d):
     return f"{Decimal(d):.2f}"
 
@@ -92,8 +97,11 @@ def mutabakat(tarih=None):
         # tam iade: ters kayit tutari = cekme tutari; eksik verme (KISMI): ters kayit tutari = iade edilen fark
         tam = o is not None and o.teslim == Islem.Teslim.GERI_ALINDI and o.tutar == t.tutar
         kismi = o is not None and o.teslim == Islem.Teslim.KISMI and o.iade_tutari == t.tutar and t.tutar < o.tutar
-        if (o is None or o.tur != Islem.Tur.CEKME or o.durum != Islem.Durum.UYGULANDI
-                or not (tam or kismi) or o.hesap_id != t.hesap_id):
+        # elle ters kayit: uygulanmis havale/yatirmanin tamami, taninan nedenle, ayni hesapta
+        elle = (o is not None and o.tur in ELLE_TERS_TURLERI and t.ters_neden in ELLE_TERS_NEDENLERI
+                and o.tutar == t.tutar and o.teslim == "")
+        if (o is None or o.durum != Islem.Durum.UYGULANDI or o.hesap_id != t.hesap_id
+                or not (((tam or kismi) and o.tur == Islem.Tur.CEKME) or elle)):
             tutarsiz_ters.append(t.id)
     tersi_olmayan = sorted(
         Islem.objects.filter(teslim__in=[Islem.Teslim.GERI_ALINDI, Islem.Teslim.KISMI])

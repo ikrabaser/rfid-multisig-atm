@@ -4,7 +4,8 @@ from django.contrib import admin, messages
 from . import politika_degisikligi, yonetim_talepleri
 from .models import (ArizaVakasi, Bildirim, Hesap, HesapHareketi, Islem, Kaset, Kart, LogKaydi, Musteri, Onay,
                      OnayTalebi, Personel, Politika, PolitikaDegisikligi, PolitikaDegisiklikOyu, Rol, SimulasyonKosusu,
-                     Terminal, TerminalGunlukKaydi, YonetimOyu, YonetimTalebi)
+                     Provizyon, StandInBelgesi, StandInIslemi, Terminal, TerminalGunlukKaydi, YonetimOyu,
+                     YonetimTalebi)
 from .politika_degisikligi import PolitikaHatasi
 from .yonetim_talepleri import YonetimHatasi
 
@@ -120,6 +121,26 @@ class LogKaydiAdmin(SadeceOkunur):
 class HesapHareketiAdmin(SadeceOkunur):
     list_display = ("id", "islem", "hesap", "yon", "tutar", "bakiye_sonrasi", "zaman")
     list_filter = ("yon",)
+
+
+@admin.register(Provizyon)
+class ProvizyonAdmin(SadeceOkunur):
+    """Ön provizyonlar salt okunurdur; elle açma/tahsil/serbest bırakma `manage.py provizyon` ile yapılır (zincire yazılır)."""
+    list_display = ("id", "hesap", "tutar", "tur", "durum", "aciklama", "son_tarih", "olusturma")
+    list_filter = ("durum", "tur")
+    search_fields = ("hesap__hesap_no", "aciklama")
+
+
+@admin.register(StandInBelgesi)
+class StandInBelgesiAdmin(SadeceOkunur):
+    list_display = ("belge_id", "terminal", "durum", "baslangic", "bitis", "islem_limiti", "kart_limiti", "terminal_limiti")
+    list_filter = ("durum", "terminal")
+
+
+@admin.register(StandInIslemi)
+class StandInIslemiAdmin(SadeceOkunur):
+    list_display = ("kayit_id", "kart_uid", "tutar", "durum", "uyarilar", "neden", "terminal_zamani", "olusturma")
+    list_filter = ("durum",)
 
 
 @admin.register(Terminal)
@@ -275,16 +296,18 @@ def _ham(veri):
         return {"musteri_id": veri.get("hedef_no"), "yeni_telefon": veri.get("telefon")}
     if tur == T.NAKIT_COZ:
         return {"islem_id": veri.get("hedef_no"), "sonuc": veri.get("deger"), "verilen": veri.get("verilen")}
+    if tur == T.ELLE_TERS_KAYIT:
+        return {"islem_id": veri.get("hedef_no"), "neden": veri.get("deger")}
     return {"kod": veri.get("hedef_no"), "aktif": veri.get("deger")}  # TERMINAL_DURUM
 
 
 class YonetimTalebiFormu(forms.ModelForm):
     hedef_no = forms.CharField(label="Hedef", required=False,
-                               help_text="Personel no / kart no / hesap no / müşteri no / terminal kodu / nakit çekme işlem no")
+                               help_text="Personel no / kart no / hesap no / müşteri no / terminal kodu / nakit çekme ya da ters kaydedilecek işlem no")
     hedef_turu = forms.ChoiceField(label="Hedef türü (yalnızca bloke kaldırma)", required=False,
                                    choices=[("", "—"), ("personel", "Yetkili"), ("kart", "Müşteri kartı")])
     deger = forms.CharField(label="Yeni değer", required=False,
-                            help_text="Rol 1-3 / aktif ya da pasif / günlük limit (TL) / nakit çözümü: VERILDI, VERILMEDI ya da KISMI")
+                            help_text="Rol 1-3 / aktif ya da pasif / günlük limit (TL) / nakit çözümü: VERILDI, VERILMEDI ya da KISMI / elle ters kayıt: HATALI_ISLEM, MUSTERI_ITIRAZI ya da CIFT_ISLEM")
     ad = forms.CharField(label="Ad (yeni yetkili)", required=False)
     kart_uid = forms.CharField(label="Kart UID (yeni yetkili ya da yeni müşteri kartı)", required=False)
     verilen = forms.CharField(label="Fiilen verilen banknotlar (yalnızca nakit çözümü, KISMI)", required=False,
