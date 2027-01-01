@@ -1061,7 +1061,7 @@ class BildirimTestleri(Yardimci, TestCase):
     def test_onaysiz_islemde_bildirim_yok(self):
         services.islem_baslat(self.giris(), "CEKME", "1000")
         self.assertEqual(len(mail.outbox), 0)
-        self.assertEqual(Bildirim.objects.count(), 0)
+        self.assertEqual(Bildirim.objects.exclude(olay="islem_sms").count(), 0)   # yetkililere bildirim yok (müşteri SMS'i ayrı)
 
     def test_kasa_acma_talebinde_baslatan_haric(self):
         services.kasa_acma_baslat("b0b0b003", "3333")
