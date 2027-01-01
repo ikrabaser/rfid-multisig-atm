@@ -1,0 +1,42 @@
+{% load static %}<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Hesap ekstresi{% if e %} {{ e.hesap }}{% endif %}</title>
+  <link rel="stylesheet" href="{% static 'banka/belge.css' %}">
+</head>
+<body>
+<main>
+{% if hata %}
+  <h1>Ekstre verilemedi</h1>
+  <p class="hata" role="alert">{{ hata }}</p>
+{% else %}
+  <h1>Hesap ekstresi</h1>
+  <p class="alt">{{ e.hesap }} · {{ e.musteri }} · {{ e.baslangic }} – {{ e.bitis }}</p>
+  <form class="aralik yazdirma-disi" method="get">
+    <div><label for="baslangic">Başlangıç</label><input id="baslangic" type="date" name="baslangic" value="{{ e.baslangic }}"></div>
+    <div><label for="bitis">Bitiş</label><input id="bitis" type="date" name="bitis" value="{{ e.bitis }}"></div>
+    <button type="submit">Göster</button>
+    <a class="baglanti" href="?baslangic={{ e.baslangic }}&amp;bitis={{ e.bitis }}&amp;bicim=csv">CSV indir</a>
+  </form>
+  {% if not e.tutarli %}<p class="hata" role="alert">Defter tutarsız: açılış bakiyesi + hareketler kapanış bakiyesine eşit değil.</p>{% endif %}
+  <div class="ozet">
+    <div><span>Açılış bakiyesi</span><strong>{{ e.acilis_bakiyesi }}</strong></div>
+    <div><span>Toplam borç</span><strong>{{ e.toplam_borc }}</strong></div>
+    <div><span>Toplam alacak</span><strong>{{ e.toplam_alacak }}</strong></div>
+    <div><span>Kapanış bakiyesi</span><strong>{{ e.kapanis_bakiyesi }}</strong></div>
+  </div>
+  <table>
+    <thead><tr><th>Tarih</th><th>Referans</th><th>Açıklama</th><th class="sayi">Borç</th><th class="sayi">Alacak</th><th class="sayi">Bakiye</th></tr></thead>
+    <tbody>
+      {% for s in e.satirlar %}<tr><td>{{ s.tarih }}</td><td><a href="{% url 'dekont' s.islem_id %}">{{ s.referans }}</a></td><td>{{ s.aciklama }}</td><td class="sayi">{{ s.borc }}</td><td class="sayi">{{ s.alacak }}</td><td class="sayi">{{ s.bakiye }}</td></tr>
+      {% empty %}<tr><td colspan="6">Bu aralıkta hareket yok.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <div class="baglantilar yazdirma-disi"><a class="baglanti" href="#" onclick="window.print();return false">Yazdır</a></div>
+{% endif %}
+</main>
+</body>
+</html>

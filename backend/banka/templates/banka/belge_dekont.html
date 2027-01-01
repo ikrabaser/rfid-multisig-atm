@@ -1,0 +1,49 @@
+{% load static %}<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Dekont{% if d %} {{ d.referans }}{% endif %}</title>
+  <link rel="stylesheet" href="{% static 'banka/belge.css' %}">
+</head>
+<body>
+<main>
+{% if hata %}
+  <h1>Dekont verilemedi</h1>
+  <p class="hata" role="alert">{{ hata }}</p>
+{% else %}
+  <h1>Dekont</h1>
+  <p class="alt">{{ d.referans }}</p>
+  <div class="durum {% if dogrulama.gecerli %}ok{% else %}kotu{% endif %}" role="status">
+    <strong>{% if dogrulama.gecerli %}Doğrulandı{% else %}DOĞRULANAMADI{% endif %}</strong>
+    {% if dogrulama.gecerli %}Mühür, zincir kaydı ve veritabanı tutuyor.{% endif %}
+    {% if dogrulama.sebepler or dogrulama.uyarilar %}<ul>
+      {% for s in dogrulama.sebepler %}<li>{{ s }}</li>{% endfor %}
+      {% for u in dogrulama.uyarilar %}<li>{{ u }}</li>{% endfor %}
+    </ul>{% endif %}
+  </div>
+  <dl>
+    <dt>İşlem</dt><dd>{{ d.tur }}</dd>
+    <dt>Tutar</dt><dd>{{ d.tutar }} TL</dd>
+    <dt>Tarih</dt><dd>{{ d.tarih }}</dd>
+    <dt>Hesap</dt><dd>{{ d.hesap }}</dd>
+    {% if d.hedef_hesap %}<dt>Hedef hesap</dt><dd>{{ d.hedef_hesap }}</dd>{% endif %}
+    {% if d.terminal %}<dt>Terminal</dt><dd>{{ d.terminal }}</dd>{% endif %}
+    {% if d.ters_edilen_islem_id %}<dt>Ters kaydedilen işlem</dt><dd>#{{ d.ters_edilen_islem_id }}</dd>{% endif %}
+    <dt>Zincir kaydı</dt><dd>{% if d.zincir %}#{{ d.zincir.sira }} · {{ d.zincir.hash|slice:":24" }}…{% else %}yok{% endif %}</dd>
+    <dt>Mühür</dt><dd>{{ d.muhur|slice:":24" }}…</dd>
+  </dl>
+  <table>
+    <thead><tr><th>Hesap</th><th>Yön</th><th class="sayi">Tutar</th><th class="sayi">Bakiye sonrası</th></tr></thead>
+    <tbody>{% for h in d.hareketler %}<tr><td>{{ h.hesap }}</td><td>{{ h.yon }}</td><td class="sayi">{{ h.tutar }}</td><td class="sayi">{{ h.bakiye_sonrasi }}</td></tr>{% endfor %}</tbody>
+  </table>
+  <div class="baglantilar yazdirma-disi">
+    <a class="baglanti" href="?bicim=json">JSON indir</a>
+    <a class="baglanti" href="#" onclick="window.print();return false">Yazdır</a>
+  </div>
+  <p><small>JSON dosyası <code>python manage.py dekont --dogrula DOSYA</code> ile sonradan doğrulanabilir.</small></p>
+{% endif %}
+</main>
+</body>
+</html>
