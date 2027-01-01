@@ -269,6 +269,124 @@ class HesapHareketi(models.Model):
         return f"işlem #{self.islem_id} {self.hesap.hesap_no} {self.yon} {self.tutar}"
 
 
+class Provizyon(models.Model):
+    """Ön provizyon (hold): paranın bakiyeden düşmeden HARCANAMAZ ayrılması. Defterde satır üretmez; bakiye aynı kalır,
+    KULLANILABİLİR bakiye (bakiye - aktif provizyonlar) düşer. Kapanınca ya serbest kalır ya da tahsil edilir."""
+
+    class Tur(models.TextChoices):
+        ONAY_BEKLEYEN = "ONAY_BEKLEYEN", "Onay bekleyen işlem"
+        MANUEL = "MANUEL", "Elle açılan provizyon"
+        STANDIN = "STANDIN", "Çevrimdışı (stand-in) limit ayırma"
+
+    class Durum(models.TextChoices):
+        AKTIF = "AKTIF", "Aktif"
+        SERBEST = "SERBEST", "Serbest bırakıldı"
+        TAHSIL = "TAHSIL", "Tahsil edildi"
+        SURESI_DOLDU = "SURESI_DOLDU", "Süresi doldu"
+
+    hesap = models.ForeignKey(Hesap, on_delete=models.PROTECT, related_name="provizyonlar")
+    tutar = models.DecimalField(max_digits=14, decimal_places=2)
+    tur = models.CharField(max_length=14, choices=Tur.choices)
+    durum = models.CharField(max_length=14, choices=Durum.choices, default=Durum.AKTIF)
+    islem = models.ForeignKey(Islem, on_delete=models.PROTECT, null=True, blank=True, related_name="provizyonlar",
+                              help_text="Onay bekleyen işlemde o işlem; elle açılanda boş")
+    tahsil_islem = models.ForeignKey(Islem, on_delete=models.PROTECT, null=True, blank=True, related_name="tahsil_edilen",
+                                     help_text="Elle açılan provizyon tahsil edilince yazılan havale")
+    aciklama = models.CharField(max_length=80, blank=True, default="")
+    yapan = models.CharField(max_length=40, blank=True, default="")
+    son_tarih = models.DateTimeField(null=True, blank=True)
+    olusturma = models.DateTimeField(auto_now_add=True)
+    kapanma = models.DateTimeField(null=True, blank=True)
+    tahsil_tutari = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
+
+    class Meta:
+        verbose_name = "Provizyon"
+        verbose_name_plural = "Provizyonlar"
+        ordering = ["-id"]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(tutar__gt=0), name="provizyon_tutar_pozitif"),
+            models.UniqueConstraint(
+                fields=["islem"], condition=models.Q(tur="ONAY_BEKLEYEN"), name="tek_onay_provizyonu"),
+        ]
+
+    def __str__(self):
+        return f"Provizyon #{self.id} {self.hesap_id} {self.tutar} [{self.durum}]"
+
+
+class StandInBelgesi(models.Model):
+    """Terminale çevrimiçiyken verilen, kısa ömürlü çevrimdışı (stand-in) yetki. Limitler ve süre burada durur; terminal
+    (köprü) belgenin kendi kopyasına güvenir ama çevrimdışı yapılan her işlem yüklenirken SUNUCUDAKİ bu kayda karşı
+    yeniden doğrulanır."""
+
+    class Durum(models.TextChoices):
+        AKTIF = "AKTIF", "Aktif"
+        YERINE_GECTI = "YERINE_GECTI", "Yenisi verildi"
+        IPTAL = "IPTAL", "İptal edildi"
+
+    belge_id = models.CharField(max_length=32, unique=True)
+    terminal = models.ForeignKey("Terminal", on_delete=models.PROTECT, related_name="standin_belgeleri")
+    baslangic = models.DateTimeField()
+    bitis = models.DateTimeField()
+    islem_limiti = models.DecimalField(max_digits=10, decimal_places=2)
+    kart_limiti = models.DecimalField(max_digits=10, decimal_places=2)
+    terminal_limiti = models.DecimalField(max_digits=12, decimal_places=2)
+    durum = models.CharField(max_length=14, choices=Durum.choices, default=Durum.AKTIF)
+    olusturma = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Stand-in belgesi"
+        verbose_name_plural = "Stand-in belgeleri"
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.terminal.kod} {self.belge_id[:8]} [{self.durum}]"
+
+
+class StandInKart(models.Model):
+    """Belgeye alınan kart: kart başına çevrimdışı limit ve bu limiti hesapta tutan provizyon."""
+
+    belge = models.ForeignKey(StandInBelgesi, on_delete=models.PROTECT, related_name="kartlar")
+    kart = models.ForeignKey(Kart, on_delete=models.PROTECT, related_name="standin_kayitlari")
+    limit = models.DecimalField(max_digits=10, decimal_places=2)
+    kullanilan = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    provizyon = models.ForeignKey(Provizyon, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+
+    class Meta:
+        verbose_name = "Stand-in kartı"
+        verbose_name_plural = "Stand-in kartları"
+        constraints = [models.UniqueConstraint(fields=["belge", "kart"], name="standin_belge_kart_tekil")]
+
+
+class StandInIslemi(models.Model):
+    """Terminalin çevrimdışıyken yaptığı ve sunucuya yüklenen bir nakit çekme. `kayit_id` köprü günlüğünün benzersiz kimliğidir
+    (aynı satır iki kez yüklense de bir kez işlenir)."""
+
+    class Durum(models.TextChoices):
+        UYGULANDI = "UYGULANDI", "Deftere işlendi"
+        RISK_USTLENILDI = "RISK_USTLENILDI", "Risk üstlenildi (para verildi, borçlandırılamadı)"
+        REDDEDILDI = "REDDEDILDI", "Reddedildi (imza/belge geçersiz)"
+
+    kayit_id = models.CharField(max_length=32, unique=True)
+    belge = models.ForeignKey(StandInBelgesi, on_delete=models.PROTECT, null=True, blank=True, related_name="islemler")
+    kart_uid = models.CharField(max_length=20, blank=True, default="")
+    hesap = models.ForeignKey(Hesap, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    tutar = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
+    terminal_zamani = models.DateTimeField()
+    durum = models.CharField(max_length=16, choices=Durum.choices)
+    neden = models.CharField(max_length=120, blank=True, default="")
+    uyarilar = models.CharField(max_length=120, blank=True, default="")
+    islem = models.ForeignKey(Islem, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    olusturma = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Stand-in işlemi"
+        verbose_name_plural = "Stand-in işlemleri"
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.kayit_id[:8]} {self.kart_uid} {self.tutar} [{self.durum}]"
+
+
 class OnayTalebi(models.Model):
     class Durum(models.TextChoices):
         BEKLIYOR = "BEKLIYOR", "Bekliyor"
@@ -578,6 +696,7 @@ class YonetimTalebi(models.Model):
         KART_PIN_SIFIRLA = "KART_PIN_SIFIRLA", "Müşteri kartının PIN'ini sıfırla"
         MUSTERI_TELEFON = "MUSTERI_TELEFON", "Müşteri telefonunu değiştir"
         NAKIT_COZ = "NAKIT_COZ", "Belirsiz nakit teslimini sonuçlandır"
+        ELLE_TERS_KAYIT = "ELLE_TERS_KAYIT", "Havale/yatırmayı elle ters kaydet"
 
     class Durum(models.TextChoices):
         BEKLIYOR = "BEKLIYOR", "Bekliyor"

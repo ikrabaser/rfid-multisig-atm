@@ -244,10 +244,26 @@ YONETIM_ONAY_SAYILARI = {
     "KART_TANIMLA": 2, "KART_PIN_SIFIRLA": 2, "MUSTERI_TELEFON": 2,
     # Belirsiz nakit teslimi: "verildi" para hareketi yaratmaz (1 onay); iade (VERILMEDI/KISMI) müşteriye para geri yazar (2 onay)
     "NAKIT_COZ_VERILDI": 1, "NAKIT_COZ_IADE": 2,
+    # Elle ters kayıt (hatalı/çift işlem, müşteri itirazı): para geri yazılır, iki onay; büyük tutarda üç
+    "ELLE_TERS_KAYIT": 2, "ELLE_TERS_KAYIT_BUYUK": 3,
 }
+ELLE_TERS_KAYIT_BUYUK_TUTAR = Decimal("50000")     # bu tutar ve üstü elle ters kayıt ELLE_TERS_KAYIT_BUYUK kadar onay ister
 MAKS_KART_SAYISI = 3                               # bir hesaba en fazla bu kadar kart tanimlanabilir
 YONETIM_TALEP_SURE_SAAT = 24
 YONETIM_MIN_AKTIF_YETKILI = 4                      # 3 onay + talebi baslatan (kasa acma) icin
+# Ön provizyon (hold) ve müşteri işlem SMS'i
+PROVIZYON_GUN = _env_int("PROVIZYON_GUN", 7, 1, 90)   # elle açılan provizyonun varsayılan süresi (gün)
+PROVIZYON_GUN_AZAMI = 90
+ISLEM_SMS_ACIK = _env_bool("ISLEM_SMS_ACIK", True)     # müşterinin kendi telefonuna işlem bildirimi
+ISLEM_SMS_ESIGI = _env_ondalik("ISLEM_SMS_ESIGI", "0")  # bu tutar ve üstündeki işlemler için SMS (0: hepsi)
+# Çevrimdışı (stand-in) mod: varsayılan KAPALI. Açılınca sunucu, terminale kısa ömürlü limitli belge verir ve ilgili hesaplarda
+# limit kadar provizyon ayırır (README "Çevrimdışı davranış").
+STANDIN_ACIK = _env_bool("STANDIN_ACIK", False)
+STANDIN_BELGE_DK = _env_int("STANDIN_BELGE_DK", 60, 5, 1440)              # belgenin geçerlilik süresi (dk)
+STANDIN_ISLEM_LIMITI = _env_ondalik("STANDIN_ISLEM_LIMITI", "500")        # işlem başına çevrimdışı tavan (TL)
+STANDIN_KART_LIMITI = _env_ondalik("STANDIN_KART_LIMITI", "1000")         # kart başına belge boyunca toplam (TL)
+STANDIN_TERMINAL_LIMITI = _env_ondalik("STANDIN_TERMINAL_LIMITI", "3000")  # terminalin belge boyunca toplam tavanı (TL)
+STANDIN_AZAMI_KART = _env_int("STANDIN_AZAMI_KART", 25, 1, 200)           # belgeye en çok bu kadar kart alınır (her biri için provizyon ayrılır)
 HESAP_GUNLUK_LIMIT_AZAMI = Decimal("5000000")      # hicbir hesabin gunluk limiti bunu asamaz
 
 # SMS: PIN gibi gizli icerikler yalnizca saglayiciya verilir. Gercek saglayici icin sms.SmsSaglayici'dan turet.
