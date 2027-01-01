@@ -63,6 +63,7 @@ politika, onay kuralları, defter ve log tamamen sunucudadır.
 |---|---|---|
 | **N-of-M onay** (tutara göre 0–3 onay, rol şartı, 30 sn pencere) | `services.py` | README'deki demo |
 | **Çift taraflı defter**: her hareket borç/alacak, bakiye defterden doğrulanır | `ledger.py` | `python manage.py gun_sonu_mutabakat` |
+| **Dekont ve hesap ekstresi**: mühürlü, zincir kaydına bağlı dekont ve kendini denetleyen ekstre (metin/CSV/JSON/web); her görüntüleme zincire yazılır | `dekont.py`, `ekstre.py`, `belgeler.py` | `python manage.py dekont 123`, `/ekstre/100001/` |
 | **Idempotency**: aynı istek iki kez gelirse para iki kez çıkmaz | `services.islem_baslat` | Arduino ağ koparsa aynı anahtarla yeniden dener |
 | **Günlük limit** + kasada yeterli nakit kontrolü | `Hesap.gunluk_limit` | admin panelinden değiştir |
 | **Gün sonu mutabakatı**: defter ↔ bakiye ↔ işlem ↔ hash zinciri | `gun_sonu_mutabakat` | çıkış kodu 1 = fark var |
@@ -87,6 +88,9 @@ politika, onay kuralları, defter ve log tamamen sunucudadır.
 | **Web ATM simülatörü**: tarayıcıda sanal terminal (LCD, tuş takımı, kartlar) + canlı şerit; gerçek servisleri kullanır | `simulator.py`, `static/banka/simulator.js` | `http://127.0.0.1:8000/simulator/` |
 | **PIN gizliliği**: PIN yalnızca SMS sağlayıcıya verilir; log, veritabanı, panel ve e-postada görünmez | `sms.py` | `python manage.py sms_kutusu` |
 | **Yetkili bütünlüğü**: sahte yetkili/rol/PIN değişikliği veritabanından yapılırsa onaylar kapanır | `personel_butunlugu.py` | `python manage.py personel_goruntu_al` |
+| **Elle ters kayıt**: yanlış havale/yatırma dört göz onayıyla, orijinal satırlara dokunmadan ters kaydedilir | `services._elle_ters_kayit_islemi`, `yonetim_talepleri.py` | `python manage.py ters_kayit_talep` |
+| **Ön provizyon (hold) ve müşteri işlem SMS'i**: onay bekleyen işlem parayı tutar; elle provizyon tahsil/serbest; her işlem müşterinin telefonuna bildirilir | `provizyon.py`, `bildirim.islem_sms` | `python manage.py provizyon liste` |
+| **Çevrimdışı (stand-in) mod**: sunucu kesilince imzalı kartla küçük nakit çekme; belge, provizyonla ayrılmış limit, yüklemede yeniden doğrulama | `standin.py`, `bridge/standin.py` | `python manage.py standin liste`, köprüde `--standin` |
 | **Ters kayıt + para teslimi**: para alınmazsa çekme otomatik geri alınır (orijinal satırlara dokunmadan) | `services.teslim_bildir` | çekimde 8 sn içinde A tuşuna basma |
 | **Banknot stoğu ve para dağıtımı**: tutar eldeki banknotlarla bölünür ve rezerve edilir; sıkışma, eksik verme ve bağlantı kopması güvenli yönetilir | `nakit.py`, `services.teslim_bildir`, `nakit_coz` | simülatörde "Para dağıtıcı" paneli, `python manage.py nakit_durumu` |
 | **Banka operasyon simülasyonu**: panelden başlatılan 100 sanal müşterili yük testi (ayrı sandbox DB, Procrastinate görevi, Centrifugo canlı akışı); ATM yoğunluğu, kuyruk, başarısızlık ve onay gecikmesi raporu | `banka/operasyon/` | panel → Operasyon simülasyonu |
@@ -115,6 +119,7 @@ anomali rozeti de uyarıya döner).
 |---|---|
 | `arduino/atm_terminal/atm_terminal.ino` | Terminal yazılımı (kart, PIN, LCD menü, onay bekleme, röle) |
 | `bridge/serial_bridge.py` | Seri port ↔ API köprüsü (`--konsol` ile Arduino'suz da denenir) |
+| `bridge/standin.py` | Çevrimdışı (stand-in) mod: belge, imza doğrulayıcıları, limitler, tek kullanımlık sayaç |
 | `bridge/cerceve.py` | Seri protokol v2: CRC-16 çerçeve, tekrar önbelleği, NAK, eski satır uyumluluğu |
 | `arduino/atm_terminal/*.cpp,*.h` | Firmware çekirdeği (Arduino'dan bağımsız): durum makinesi, bağlantı katmanı, çerçeve, açılış sayacı |
 | `arduino/test/` | Firmware'i PC'de çalıştıran testler, gürültülü hat benzetimi ve C++ ⇄ Python birlikte çalışma (`make`) |
@@ -125,6 +130,8 @@ anomali rozeti de uyarıya döner).
 | `backend/banka/models.py` | Müşteri, Hesap, Kart, Personel, Politika, İşlem, HesapHareketi, OnayTalebi, Onay, LogKaydi |
 | `backend/banka/services.py` | PIN/bloke, oturum token'ı, politika, onay akışı, idempotency, limit, kasa açma |
 | `backend/banka/ledger.py` | Defter satırları ve mutabakat |
+| `backend/banka/provizyon.py` | Ön provizyon (hold) ve kullanılabilir bakiye |
+| `backend/banka/standin.py` | Çevrimdışı (stand-in) belge üretimi ve yüklenen çekmelerin yeniden doğrulanıp işlenmesi |
 | `backend/banka/anomali.py` | Log üzerinde anomali kuralları (sonradan tarama) |
 | `backend/banka/risk.py` | Satır içi risk motoru: işlem anında puan, ek onay / ret / bloke |
 | `backend/banka/ml_risk/` | ML risk katmanı: özellikler, sıfırdan Isolation Forest, açıklama, sentetik veri, kural karşılaştırması (karar vermez) |
@@ -134,7 +141,7 @@ anomali rozeti de uyarıya döner).
 | `backend/banka/baglam.py` | İsteğin terminalini log katmanına taşıyan bağlam |
 | `backend/banka/politika_degisikligi.py` | Maker-checker, korkuluklar, politika bütünlüğü (onaylı görüntü) |
 | `backend/banka/rbac.py` | Rol → yetki matrisi, admin grupları, görev ayrımı denetimi |
-| `backend/banka/yonetim_talepleri.py` | Hassas yönetim işlemleri için maker-checker (11 işlem türü, nakit çözümü dahil) |
+| `backend/banka/yonetim_talepleri.py` | Hassas yönetim işlemleri için maker-checker (12 işlem türü, nakit çözümü ve elle ters kayıt dahil) |
 | `backend/banka/personel_butunlugu.py` | Yetkili kümesinin onaylı görüntüsü ve sapma tespiti |
 | `backend/banka/kart_butunlugu.py` | Kart satırı mührü (HMAC), onaylı özet ve kart başına O(1) doğrulama |
 | `backend/banka/bloke_butunlugu.py` | Bloke durumunu log'dan türetip veritabanıyla karşılaştırır |
@@ -360,6 +367,41 @@ python manage.py gun_sonu_mutabakat --tarih 2026-11-05
 Komut şunları karşılaştırır, fark varsa çıkış kodu 1 verir ve sonucu denetim loguna yazar:
 kayıtlı bakiye ↔ defterden hesaplanan bakiye, her işlemde borç = alacak = tutar, uygulanmış işlemin defter satırı olması,
 uygulanmamış işleme ait yetim satır olmaması, hash zincirinin sağlamlığı.
+
+## Dekont ve hesap ekstresi
+
+Gerçek bankalardaki gibi, uygulanmış bir para işleminin **dekontu** ve bir hesabın tarih aralığı **ekstresi** üretilir. İkisi de defterden
+ve hash zincirinden türetilir, salt okunurdur ve hesap numaralarını maskeler (`10**01`).
+
+**Dekont** (`dekont.py`): çekme, yatırma, havale ve ters kayıt için verilir (uygulanmamış işlem ve kasa açma için verilmez). İçerik
+(referans `VX-00000123`, tutar, tarih, terminal, defter satırları) HMAC-SHA256 ile mühürlenir ve işlemin denetim kaydının zincirdeki sırası
+ve hash'i dekonta yazılır. Doğrulama dört şeye bakar: mühür tutuyor mu, zincirdeki kayıt hâlâ yerinde ve bozulmamış mı, zincirdeki işlem/tutar
+dekontla aynı mı, veritabanındaki işlem dekontla aynı mı. Yani tutarı değiştirilmiş bir dekont mühürden, mührü yeniden hesaplayan biri
+zincirden, veritabanındaki satırı kurcalayan biri de kendi kendine uyuşmazlıktan yakalanır.
+
+```powershell
+python manage.py dekont 123                    # dekont (düz metin)
+python manage.py dekont 123 --json > d.json    # saklanacak/verilecek biçim
+python manage.py dekont --dogrula d.json       # mühür + zincir + veritabanı; geçersizse çıkış kodu 1
+```
+
+**Ekstre** (`ekstre.py`): açılış bakiyesi, tarih aralığındaki borç/alacak satırları, toplamlar ve kapanış bakiyesi. Kaynak defterdir,
+`Hesap.bakiye` önbelleğine güvenilmez; ekstre kendini denetler (açılış + hareketlerin net etkisi = kapanış) ve tutmazsa uyarır.
+Aralık yerel gün sınırlarıyla alınır ve en çok 366 gün olabilir. CSV'de `=`, `+`, `-`, `@` ile başlayan metinlerin başına `'` konur
+(Excel'de formül olarak çalışmasın).
+
+```powershell
+python manage.py ekstre 100001                                   # son 30 gün (düz metin)
+python manage.py ekstre 100001 --baslangic 2027-01-01 --bitis 2027-01-31
+python manage.py ekstre 100001 --csv ekstre.csv                  # UTF-8 BOM'lu: Excel'de Türkçe karakterler bozulmaz
+python manage.py ekstre 100001 --json                            # defter tutarsızsa çıkış kodu 1
+```
+
+**Web** (`belgeler.py`): `/dekont/<işlem no>/` (yazdırılabilir, doğrulama sonucu üstte; `?bicim=json` indirir) ve
+`/ekstre/<hesap no>/` (tarih seçicili; `?bicim=csv` indirir). Yetki: dekont için `view_islem`, ekstre için `view_hesap` ve
+`view_hesaphareketi` (Denetçi grubunda vardır, superuser elbette). Müşteri verisi içerdiği için her görüntüleme ve indirme zincire
+`belge_goruntulendi` olarak yazılır: kim, hangi belge, hangi aralık. Belgenin içeriği ve hesap numarası (maskesiz) zincire girmez.
+Sayfalar `Cache-Control: no-store` ile gelir.
 
 ## Idempotency
 
@@ -703,7 +745,7 @@ banknot verir, çekilen tutar banknotlarla oluşmalıdır (örn. 10 TL'nin katı
 
 ## Çevrimdışı davranış
 
-Terminal sunucuya ulaşamazsa **para işlemi yapılmaz** ("Sunucu kapali"). Bu bilinçli bir sınırdır: PIN doğrulayıcıları
+Terminal sunucuya ulaşamazsa (çevrimdışı stand-in modu kapalıyken, varsayılan) **para işlemi yapılmaz** ("Sunucu kapali"). Bu bilinçli bir sınırdır: PIN doğrulayıcıları
 ve bakiyeler yalnızca sunucuda durur. Terminale koymak, "PIN'i Arduino'da hash'lemiyoruz" kararıyla çelişirdi ve
 çevrimdışı bir çekimi kimse denetleyemezdi.
 
@@ -734,36 +776,57 @@ sequenceDiagram
   idempotency anahtarıyla tekrar dener.
 - Dosya 1000 satırı geçmez (en eskiler atılır).
 
-Çevrimdışıyken bile işlem yapılabilen bir "stand-in" mod (önceden yetkilendirilmiş küçük limit) **henüz yok**; tasarım taslağı aşağıda.
+### Çevrimdışı (stand-in) mod
 
-### Tasarım taslağı: stand-in mod (uygulanmadı)
+Gerçek bankalardaki "stand-in processing": ATM sunucuya ulaşamazken, sunucunun **önceden verdiği** küçük bir yetkiyle nakit çeker.
+Risk, baştan kabul edilmiş tavanlarla çevrilir. **Varsayılan kapalıdır** (`STANDIN_ACIK=false`); açmak için sunucuda
+`STANDIN_ACIK=true`, köprüde `--standin` (ya da `KOPRU_STANDIN=1`) gerekir. İkisinden biri kapalıysa yukarıdaki davranış aynen geçerlidir.
 
-Gerçek bankalarda "stand-in processing": ATM sunucuya ulaşamazken, sunucunun önceden verdiği küçük bir yetkiyle işlem yapar.
-Risk, baştan kabul edilmiş tavan sınırlarla çevrelenir.
+```mermaid
+sequenceDiagram
+    participant K as Köprü
+    participant S as Django
+    K->>S: çevrimiçi: belge iste
+    S-->>K: belge (süre, limitler, kartlar + imza doğrulayıcıları)
+    Note over S: her kart için hesapta limit kadar provizyon (hold) ayrılır
+    Note over K: sunucu kesilir
+    K->>K: imzalı kart + limit içinde çekme, günlüğe yaz
+    Note over K,S: sunucu geri gelir
+    K->>S: günlüğü yükle (standin_islem, standin_teslim)
+    S->>S: MAC, sayaç ve limitler yeniden doğrulanır, deftere işlenir, müşteriye SMS
+```
 
-**Akış**
-
-1. Sunucu çevrimiçiyken terminale kısa ömürlü, HMAC imzalı bir **stand-in belgesi** verir: terminal kodu, geçerlilik süresi,
-   işlem başına limit, terminal toplam limiti, kart başına çevrimdışı günlük limit (ör. 500 TL / 3.000 TL / 1.000 TL).
-2. Sunucu kapanırsa köprü belgeyi kullanır; yalnızca **imzalı kartla** ("İmzalı kart" bölümü)
-   ve belge limitleri içinde nakit çekime izin verir. Sayaç ve harcama toplamı köprüde tutulur, işlem kuyruğa yazılır.
-3. Sunucu dönünce kuyruk, idempotency anahtarlarıyla sırayla yüklenir ve deftere işlenir. Bakiye yetmeyen işlem
-   "risk üstlenildi" olarak işaretlenir (hesap eksiye düşebilir), anomali olarak raporlanır ve müşteriye bildirilir.
-4. Belge süresi dolarsa ya da toplam limit biterse terminal yine "Sunucu kapali" der.
-
-**Açık sorunlar ve kararlar**
-
-| Sorun | Taslak karar |
+| Konu | Nasıl |
 |---|---|
-| Çevrimdışı PIN doğrulanamaz (doğrulayıcı yalnızca sunucuda) | PIN'i terminale koymuyoruz. Çevrimdışıyken PIN yerine imzalı kart + düşük limit; gerçek çözüm EMV'deki çevrimdışı PIN (çipli kart) |
-| Aynı kart iki terminalde çevrimdışı harcayabilir (çift harcama) | Kart başına çevrimdışı limit belgede, sayaç terminal başına; yükleme sırasında aşım tespit edilip kayda geçer. Tamamen kapanmaz, limit riski sınırlar |
-| Terminalin zamanı güvenilmez | Belgenin süresi sunucu zamanıyla verilir; yüklenen satırlar `zaman_guvenilir` mantığıyla işaretlenir |
-| Köprüdeki belge çalınabilir | Belge yalnızca o terminale ve kısa süreliğine geçerli; sunucu belgeyi iptal listesine alabilir, yükleme sırasında doğrular |
-| Yükleme tekrarı ya da çift gönderim | Her çevrimdışı işlemin benzersiz kimliği ve idempotency anahtarı var; sunucu bir kez uygular |
-| Çevrimdışı işlemin hash zincirine eklenmesi | Zincire yükleme anında eklenir; orijinal terminal zamanı ayrı alanda tutulur |
+| Belge | `/api/standin/belge/`; köprü çevrimiçiyken ve günlüğü boşken, ömrünün yarısı geçince yeniler. Varsayılan: 60 dk, işlem başına 500 TL, kart başına 1.000 TL, terminal başına 3.000 TL (`STANDIN_*`) |
+| Para güvencesi | Belge verilirken her kartın hesabında limit kadar **provizyon** (`STANDIN` türü) ayrılır; çevrimdışı çekme bu tutardan düşülür, kalan belge bitince serbest kalır. Böylece başka yerde harcanmış paranın çevrimdışı çekilmesi bakiyeyle sınırlanır |
+| Kart doğrulama | Belgede kart anahtarı **yoktur**; her kart için bir sonraki 6 sayacın SHA-256 doğrulayıcısı vardır. Sayaç tek kullanımlıktır (bir imza = bir çekme). Çalınan belge/dosya doğrulayıcıdan imza üretemez |
+| PIN | Çevrimdışıyken **doğrulanamaz** (doğrulayıcı yalnızca sunucuda); girilir ama denetlenmez. Bu yüzden yalnızca imzalı (klonlanamaz) kart ve düşük limit geçerlidir. Gerçek çözüm EMV'deki çevrimdışı PIN (çipli kart) |
+| Yapılabilenler | Yalnızca nakit çekme, 10 TL'nin katı. Bakiye sorgusu, havale, PIN değiştirme, onay ve kasa açma çevrimdışı yoktur |
+| Günlük | `standin_islem` (belge, kart, tutar, sayaç, MAC) ve `standin_teslim`; PIN ve token yazılmaz. Sunucu dönünce günlük boşalır, köprü sunucudaki sayacın geride kalmaması için önce yükler |
+| Yüklemede doğrulama | Sunucu MAC'i ve sayacı yeniden doğrular, belge/terminal eşleşmesine bakar. **Geçersiz imza ya da tekrarlanan sayaç: `REDDEDILDI`, borçlandırılmaz**, güvenlik olayı olarak zincire yazılır |
+| Limit aşımı, süre dışı, iptal | Para zaten verildiği için borçlandırılır ama `uyarilar` alır ve müdür yardımcısı ve üstüne bildirilir |
+| Bakiye/banknot yetmezse | `RISK_USTLENILDI`: para verildi ama borçlandırılamadı; hesap eksiye düşmez, yöneticilere bildirilir (`python manage.py standin liste --risk`) |
+| Teslim | Normal teslim akışı işler: para alınmadıysa ters kayıt, eksik verildiyse fark iadesi. Teslim sonucu hiç gelmezse çekme `BELIRSIZ` olur ve operatör sayımına (`nakit_coz`) kalır |
 
-**Uygulanırsa:** `StandInBelgesi` modeli ve imzası, köprüde belge/limit/kuyruk, `/api/standin/` (belge al, işlemleri yükle),
-anomali kuralı (aşım, risk üstlenilen işlem), simülatörde "sunucuyu kes" düğmesi ve testler.
+```powershell
+python manage.py standin liste [--risk]
+python manage.py standin iptal 3fa9c2b1 --yapan "Ayse Gorevli" --neden "Terminal calindi"
+python bridge/serial_bridge.py --port COM3 --standin
+```
+
+`iptal`, çalıntı bir terminalin belgesini kapatır ve ayrılan limitleri serbest bırakır. Belge ve sayaç durumu `bridge/standin_belge.json`
+dosyasındadır (git'e girmez).
+
+**Dürüst sınırlar:**
+- Çevrimdışı bir çekmede PIN denetlenmediği için, **imzalı kartı çalan biri** belge süresince en fazla kart limiti (varsayılan 1.000 TL)
+  kadar çekebilir. Kart iptal edilse bile çevrimdışı terminal bunu bilemez; risk bu tavanla sınırlıdır.
+- İki terminal aynı kartla çevrimdışı harcayabilir: her belge kendi provizyonunu ayırdığı için toplam yine de hesabın bakiyesini aşamaz,
+  ama ikinci belge verilirken kullanılabilir tutar düştüğü için ikinci terminal daha küçük limit alır.
+- Terminalin saati güvenilmez: belge süresi dışında yapıldığı görünen işlem `sure_disi` uyarısı alır.
+- Gerçek donanımda denenmedi; firmware değişmez (köprü aynı protokolle `TAMAM|Cevrimdisi|yerelNo|` döner, ekranda "Bak: Cevrimdisi" görünür).
+  Simülatörde "sunucuyu kes" düğmesi yoktur; uçtan uca davranış testlerle doğrulanır.
+- Provizyon sayısı kartla orantılıdır (`STANDIN_AZAMI_KART`, varsayılan 25 kart): gerçek bir bankada bu, pozitif/negatif liste mantığıyla yapılırdı.
 
 ## Bildirimler
 
@@ -780,6 +843,10 @@ anomali kuralı (aşım, risk üstlenilen işlem), simülatörde "sunucuyu kes" 
 - Bildirim hatası **işlemi bozmaz**: hata `Bildirim` tablosuna `BASARISIZ` olarak yazılır. Bildirimler işlem
   commit edildikten sonra gönderilir. Panelde "Son bildirimler" bölümü var.
 - Bloke ya da pasif yetkililere bildirim gitmez.
+- **Müşteri işlem SMS'i:** uygulanan çekme, yatırma ve havale için hesap sahibinin kendi telefonuna (havalede alıcıya da)
+  SMS gider: maskeli hesap no (`10**01`), tutar ve **kullanılabilir bakiye**. Onay bekleyen işlem onaylanınca gider; reddedilen
+  ya da başarısız işlemde gitmez. PIN ve kart UID'si asla yazılmaz. `ISLEM_SMS_ACIK=false` kapatır, `ISLEM_SMS_ESIGI=500`
+  yalnızca 500 TL ve üstünü bildirir. Telefonu olmayan müşteriye ya da sağlayıcı hatasında işlem yine tamamlanır.
 
 ## Politika değişikliği: maker-checker
 
@@ -854,8 +921,8 @@ sequenceDiagram
   (çekmede: müşteri **alacak**, kasa **borç**). Bir çekme en fazla bir kez ters kaydedilir (veritabanı kısıtı).
 - Teslimi yalnızca **işlemi başlatan terminal**, işlemden sonra `TESLIM_PENCERESI_SN` (120 sn) içinde bildirebilir.
   Aynı bildirim tekrarlanırsa aynı sonuç döner (ağ kopması güvenli). Bildirilen sonuçla çelişen ikinci bildirim reddedilir.
-- Yalnızca **nakit çekme** ters kaydedilir. Yatırma ve havalenin geri alınması alıcının bakiyesine ve rızasına bağlı
-  olduğu için bilinçli olarak kapsam dışıdır.
+- Otomatik ters kayıt yalnızca **nakit çekme** içindir (teslim edilmedi). Havale ve yatırma kendiliğinden geri alınmaz;
+  yanlış havale ya da müşteri itirazı için **elle ters kayıt** vardır (aşağıda, dört göz onayıyla).
 - Ters kaydedilen çekme günlük limiti tüketmez; aynı idempotency anahtarıyla yeniden gelen istek "başarılı" döndürmez.
 - Ters kayıtlar müdür yardımcısı ve üstüne bildirilir. `gun_sonu_mutabakat` her ters kaydın uygulanmış bir çekmeyi
   (aynı hesap, aynı tutar) geri aldığını ve geri alınmış her çekmenin tam bir ters kaydı olduğunu doğrular; teslimi
@@ -865,6 +932,56 @@ sequenceDiagram
   eder; bu yüzden bir müşteri parayı alıp tuşa basmayarak iade alabilirdi. Gerçek bir sensörde bu mümkün olmaz.
 - Terminal hiç bildirmediyse (bağlantı koptu) teslim **otomatik iade edilmez**; `BELIRSIZ` olur ve yalnızca operatör
   sayımıyla (`nakit_coz`, yapan ve gerekçe hash zincirine yazılır) sonuçlanır. Ayrıntılar: "Banknot stoğu ve para dağıtımı".
+
+## Elle ters kayıt (dört göz)
+
+Gerçek bankalarda yanlış hesaba giden havale ya da müşterinin itiraz ettiği işlem, kayıt silinerek değil **ters kayıtla**
+düzeltilir. Burada da öyle: `ELLE_TERS_KAYIT` yönetim talebi, uygulanmış bir **havale veya yatırmayı** ters kaydeder.
+
+```powershell
+python manage.py ters_kayit_talep 123 --neden HATALI_ISLEM --talep-eden yonetim_talep --gerekce "Müşteri yanlış hesaba gönderdiğini bildirdi"
+```
+
+- Komut yalnızca talep açar, hiçbir bakiyeyi değiştirmez. Nedenler: `HATALI_ISLEM`, `MUSTERI_ITIRAZI`, `CIFT_ISLEM`.
+- Onay: 2 kişi; tutar `ELLE_TERS_KAYIT_BUYUK_TUTAR` (50.000 TL) ve üstündeyse 3. Talep eden kendi talebini onaylayamaz.
+- Son onayda yeni bir `TERS_KAYIT` işlemi ve ters defter satırları yazılır; **orijinal satırlara dokunulmaz**. Bakiye
+  orijinal yönün tersine döner: havalede alıcıdan göndericiye, yatırmada hesaptan kasaya.
+- Para çıkacak hesapta yeterli bakiye yoksa (alıcı parayı harcamış) ters kayıt **uygulanmaz**, bakiye negatife düşmez;
+  talep başarısız olur ve sebep hash zincirine yazılır. Böyle durumda iade, banka dışı bir süreçtir.
+- Nakit çekme bu yolla geri alınmaz; onun yolu teslim akışıdır (`teslim_bildir`, `nakit_coz`).
+- Zincir olayı `ters_kayit` `manuel: true`, yapanı, gerekçeyi ve onaylayanları taşır. Mutabakat, elle ters kaydı yalnızca
+  aynı hesap + aynı tutar + tanınan neden varsa geçerli sayar. Dekont (`dekont ID`) ters kayıt için de çalışır ve
+  müşteriye "dört göz onayıyla elle ters kaydedildi" bildirimi gider.
+
+## Ön provizyon (hold) ve kullanılabilir bakiye
+
+Gerçek sistemlerde "bakiye" ile "harcanabilir tutar" aynı şey değildir: otel, akaryakıt ya da bekleyen işlemler parayı
+**bakiyeden düşmeden** ayırır. Burada da öyle:
+
+    kullanılabilir bakiye = bakiye − aktif provizyonlar
+
+Provizyon defterde satır üretmez, bakiye ve mutabakat **değişmez**; yalnızca çekme/havale kontrolleri (`bakiye_sorgula`
+dahil) kullanılabilir tutara bakar. İki türü vardır:
+
+- **Onay bekleyen işlem (otomatik):** 60.000 TL'lik bir çekme onay beklerken, müşteri aynı parayı başka bir havalede
+  harcayamaz (aksi halde onaylandığı anda bakiye yetmezdi). Onayda işlem uygulanırken provizyon `TAHSIL` olur (para iki kez
+  düşmez), red ya da süre aşımında `SERBEST`/`SURESI_DOLDU` olur. Elle kapatılamaz.
+- **Elle açılan:** açıklamalı ve süreli (varsayılan `PROVIZYON_GUN=7`, en çok 90 gün). Tahsil edilirken ayrılan tutarı
+  aşmayan bir **havale** yazılır, kalan serbest kalır; ya da serbest bırakılır, ya da süresi dolar.
+
+```powershell
+python manage.py provizyon ac 100001 2500 --yapan "Ayse Gorevli" --aciklama "Otel on provizyonu" --gun 3
+python manage.py provizyon tahsil 1 --hedef 100002 --tutar 2100 --yapan "Ayse Gorevli"
+python manage.py provizyon serbest 1 --yapan "Ayse Gorevli" --neden "Rezervasyon iptal"
+python manage.py provizyon liste --hesap 100001
+```
+
+- Her adım hash zincirine yazılır (`provizyon_acildi`, `provizyon_tahsil`, `provizyon_serbest`, `provizyon_suresi_doldu`,
+  `provizyon_islem_uygulandi`); kullanılabilirden fazla ayrılamaz, reddi de zincire yazılır.
+- Süresi dolan provizyonlar, süresi dolan onay talepleriyle aynı periyodik işte (`suresi_dolanlari_kapat`) kapanır.
+- Yatırma provizyondan etkilenmez. Yönetimin elle ters kaydı (`ELLE_TERS_KAYIT`) ham bakiyeye bakar; provizyon sahibini
+  korumak değil, bankanın düzeltme yetkisidir.
+- Müşteriye provizyon açılınca da SMS gider ("Bildirimler" bölümü). Panelde "Provizyonlar" salt okunurdur.
 
 ## Banknot stoğu ve para dağıtımı
 
@@ -1012,6 +1129,7 @@ yapılır: bir kullanıcı talep açar, işlemin ağırlığına göre BAŞKA ku
 | Müşteri kartının PIN'ini sıfırla | 2 | Müşterinin telefonu kayıtlı olmalı |
 | Müşteri telefonunu değiştir | 2 | Onaylayıcı yeni numarayı tam, eskisini maskeli görür |
 | Belirsiz nakit teslimini sonuçlandır | verildi 1, iade (verilmedi/kısmi) 2 | Teslim gerçekten belirsiz olmalı; onay anında yeniden doğrulanır, durum değiştiyse uygulanmaz |
+| Havale/yatırmayı elle ters kaydet | 2 (`ELLE_TERS_KAYIT_BUYUK_TUTAR` ve üstü 3) | Yalnızca uygulanmış havale/yatırma, bir kez; para çıkacak hesapta bakiye yoksa uygulanmaz |
 
 Koruyucu yönler (rol düşürme, pasif yapma, limit azaltma, terminal kapatma) az onay, genişletici yönler çok onay ister.
 Onay sayıları `YONETIM_ONAY_SAYILARI` ayarındadır.
@@ -1390,7 +1508,7 @@ yüzünden para iki kez çıkmaz). `HELLO|2` ile sürüm el sıkışması yapıl
 | `make -C arduino/test` | 51 firmware testi: akışlar, gürültü, fuzz, çerçeve vektörleri, açılış sayacı |
 | `make -C arduino/test sanitize` | Aynı testler ASan + UBSan altında |
 | `make -C arduino/test kapsam` | gcov satır kapsamı (terminal %97, bağlantı %98, çerçeve %100, açılış %100, metin %95) |
-| `python -m unittest discover -s bridge -p "test_*.py"` | 34 köprü testi; derlenmiş C++ firmware'i **gerçek `Oturum`** ile konuşturur |
+| `python -m unittest discover -s bridge -p "test_*.py"` | 55 köprü testi; derlenmiş C++ firmware'i **gerçek `Oturum`** ile konuşturur |
 | `cd backend && python manage.py test banka.test_gomulu_uctan_uca` | Firmware → köprü → Django → veritabanı; gürültülü hat, kaybolan cevap, yeniden başlatma |
 
 `arduino/araclar/avr_derle.sh` Arduino AVR çekirdeği ve gerçek kütüphanelerle ATmega328P için derler. Ölçüm (avr-gcc 7.3,
@@ -1520,8 +1638,7 @@ aynı idempotency anahtarıyla en fazla 2 kez yeniden dener. Tutar kuruş içere
 ## Sıradaki fikirler
 
 1. Kullanıcı ve grup yönetimini de onaya bağlamak.
-2. Elle ters kayıt (dört göz ile).
-3. İmzalı kartın gerçek donanımda çalışması: PN532 okuyucu + NTAG 424 DNA ve Arduino tarafında SDM okuma.
-4. Çevrimdışı "stand-in" mod: sunucu, terminale kısa ömürlü ve imzalı küçük bir limit verir (tasarım taslağı "Çevrimdışı davranış" bölümünde).
-5. Yeniden eğitim (`ml_risk_egit --kaynak veritabani`) ve eşik raporu (`ml_risk_esik`) araç olarak hazır; yeterli gerçek gölge veri birikince bunları çalıştırıp eşiği seçmek ve ancak ondan sonra (ayrı, onaylı bir adımla) ML'yi karara katmayı değerlendirmek.
-6. Müşteriye işlem bildirimi (SMS) ve ön provizyon (hold).
+2. İmzalı kartın gerçek donanımda çalışması: PN532 okuyucu + NTAG 424 DNA ve Arduino tarafında SDM okuma.
+3. Çevrimdışı stand-in modda PIN: çipli kartta çevrimdışı PIN (EMV) ya da simülatörde "sunucuyu kes" düğmesi.
+4. Yeniden eğitim (`ml_risk_egit --kaynak veritabani`) ve eşik raporu (`ml_risk_esik`) araç olarak hazır; yeterli gerçek gölge veri birikince bunları çalıştırıp eşiği seçmek ve ancak ondan sonra (ayrı, onaylı bir adımla) ML'yi karara katmayı değerlendirmek.
+5. Provizyon (hold) için müşteri panelinde/ekstrede "kullanılabilir bakiye" satırı.
