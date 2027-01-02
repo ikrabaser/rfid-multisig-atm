@@ -17,4 +17,5 @@ urlpatterns = [
     path("log/dogrula/", api.log_dogrula),
     path("terminal-gunlugu/", api.terminal_gunlugu),
     path("standin/belge/", api.standin_belge),
+    path("standin/negatif/", api.standin_negatif),
 ]

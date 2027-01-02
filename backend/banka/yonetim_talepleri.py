@@ -31,7 +31,7 @@ from django.core.validators import validate_email
 from django.db import transaction
 from django.utils import timezone
 
-from . import bildirim, bloke_butunlugu, kart_butunlugu, ledger, nakit, personel_butunlugu, services
+from . import bildirim, bloke_butunlugu, kart_butunlugu, kart_yasam, ledger, nakit, personel_butunlugu, services
 from .hashlog import kayit_ekle
 from .kilit import zincir_kilidi
 from .models import Hesap, Islem, Kart, Musteri, Personel, Rol, Terminal, YonetimOyu, YonetimTalebi, uid_duzelt
@@ -40,7 +40,7 @@ T = YonetimTalebi.Tur
 UID_DESENI = re.compile(r"[0-9a-f]{8,20}")
 TELEFON_DESENI = re.compile(r"\+?\d{10,15}")
 PERSONEL_TURLERI = {T.PERSONEL_EKLE, T.PERSONEL_ROL, T.PERSONEL_DURUM, T.PERSONEL_PIN_SIFIRLA}
-KART_TURLERI = {T.KART_TANIMLA, T.KART_PIN_SIFIRLA}
+KART_TURLERI = {T.KART_TANIMLA, T.KART_PIN_SIFIRLA, T.KART_YENILE}
 BAGLAMLI_TURLER = {T.NAKIT_COZ, T.ELLE_TERS_KAYIT}   # uygulayici talebin kendisini de ister (yapan/onaylayanlar logda gorunsun)
 
 
@@ -256,6 +256,8 @@ def _hazirla_bloke_kaldir(ham):
             raise YonetimHatasi("Kart bulunamadı", "hedef")
         uid = nesne.uid
         ad, anahtar = f"kart {nesne.uid}", "BLOKE_KALDIR_KART"
+        if kart_yasam.kalici_iptal_mi(nesne):
+            raise YonetimHatasi("Kayıp/çalıntı bildirilen ya da yenilenen kartın blokesi kaldırılamaz; müşteriye yeni kart verin (KART_YENILE)", "kalici")
     else:
         raise YonetimHatasi("Hedef türü 'personel' ya da 'kart' olmalı", "gecersiz")
     # veritabani "bloke degil" dese bile log "bloke" diyorsa (onaysiz sifirlanmis) talep acilabilmeli, aksi halde kilitlenir
@@ -275,9 +277,15 @@ def _uygula_bloke_kaldir(veri):
     uid = nesne.kart_uid if veri["hedef"] == "personel" else nesne.uid
     if not (nesne.bloke or bloke_butunlugu.beklenen_bloke_mu(veri["hedef"], nesne.id, uid)):
         raise YonetimHatasi("Hedef artık bloke değil", "durum_degisti")
+    if veri["hedef"] == "kart" and kart_yasam.kalici_iptal_mi(nesne):
+        raise YonetimHatasi("Kart artık kayıp/çalıntı/yenilenmiş; blokesi kaldırılamaz", "kalici")
     nesne.bloke = False
     nesne.hatali_deneme = 0
-    nesne.save(update_fields=["bloke", "hatali_deneme"])
+    if veri["hedef"] == "kart" and nesne.durum == Kart.Durum.GECICI_BLOKE:
+        nesne.durum, nesne.durum_zamani = Kart.Durum.AKTIF, timezone.now()
+        nesne.save(update_fields=["bloke", "hatali_deneme", "durum", "durum_zamani"])
+    else:
+        nesne.save(update_fields=["bloke", "hatali_deneme"])
     return {}
 
 
@@ -344,7 +352,7 @@ def _hazirla_kart_tanimla(ham):
         raise YonetimHatasi("Kart UID 8-20 karakterlik onaltılık (hex) olmalı", "gecersiz")
     if Kart.objects.filter(uid=uid).exists() or Personel.objects.filter(kart_uid=uid).exists():
         raise YonetimHatasi("Bu kart UID zaten tanımlı", "cakisma")
-    if hesap.kartlar.count() >= settings.MAKS_KART_SAYISI:
+    if hesap.kartlar.exclude(durum__in=kart_yasam.KALICI).count() >= settings.MAKS_KART_SAYISI:   # iptal kartlar sayılmaz
         raise YonetimHatasi(f"Bir hesaba en fazla {settings.MAKS_KART_SAYISI} kart tanımlanabilir", "limit")
     telefon = _telefon_gerekli(hesap.musteri.telefon, "İlk PIN müşterinin telefonuna iletilir; müşterinin telefonu kayıtlı değil")
     ozeti = _ozet_kontrol(ham, telefon)
@@ -361,11 +369,50 @@ def _uygula_kart_tanimla(veri):
     if Kart.objects.filter(uid=veri["kart_uid"]).exists() or Personel.objects.filter(kart_uid=veri["kart_uid"]).exists():
         raise YonetimHatasi("Bu kart UID artık kullanımda", "cakisma")
     pin = _rastgele_pin()
-    kart = Kart(uid=veri["kart_uid"], hesap=hesap)
+    kart = Kart(uid=veri["kart_uid"], hesap=hesap, son_kullanma=kart_yasam.yeni_son_kullanma())
     kart.pin_ayarla(pin)
     kart.save()
     kart_butunlugu.muhurle(kart)
     return {"kart_id": kart.id, "pin_ilet": (hesap.musteri, pin, "Kartınız tanımlandı")}
+
+
+def _hazirla_kart_yenile(ham):
+    eski = Kart.objects.select_related("hesap__musteri").filter(id=_int(ham.get("kart_id"), "Kart no")).first()
+    if eski is None:
+        raise YonetimHatasi("Kart bulunamadı", "hedef")
+    if eski.durum == Kart.Durum.YENILENDI:
+        raise YonetimHatasi("Bu kart zaten yenilenmiş", "gecersiz")
+    uid = uid_duzelt(ham.get("yeni_uid"))
+    if not UID_DESENI.fullmatch(uid):
+        raise YonetimHatasi("Yeni kart UID 8-20 karakterlik onaltılık (hex) olmalı", "gecersiz")
+    if Kart.objects.filter(uid=uid).exists() or Personel.objects.filter(kart_uid=uid).exists():
+        raise YonetimHatasi("Bu kart UID zaten tanımlı", "cakisma")
+    hesap = eski.hesap
+    if hesap.kartlar.exclude(durum__in=kart_yasam.KALICI).exclude(id=eski.id).count() >= settings.MAKS_KART_SAYISI:
+        raise YonetimHatasi(f"Bir hesaba en fazla {settings.MAKS_KART_SAYISI} kart tanımlanabilir", "limit")
+    telefon = _telefon_gerekli(hesap.musteri.telefon, "Yeni kartın PIN'i müşterinin telefonuna iletilir; müşterinin telefonu kayıtlı değil")
+    ozeti = _ozet_kontrol(ham, telefon)
+    return {
+        "veri": {"kart_id": eski.id, "yeni_uid": uid, "telefon_ozeti": ozeti},
+        "ozet": f"Kart yenile: {eski.uid} iptal, yerine {uid} (hesap {hesap.hesap_no}, {hesap.musteri.ad}); yeni PIN {_maske(telefon)} numarasına SMS ile gider",
+        "gereken": _onay("KART_YENILE"),
+        "hedef": f"kart_yenile:{eski.id}",
+    }
+
+
+def _uygula_kart_yenile(veri):
+    eski = Kart.objects.select_for_update().select_related("hesap__musteri").get(id=veri["kart_id"])
+    if eski.durum == Kart.Durum.YENILENDI:
+        raise YonetimHatasi("Bu kart artık yenilenmiş", "durum_degisti")
+    if Kart.objects.filter(uid=veri["yeni_uid"]).exists() or Personel.objects.filter(kart_uid=veri["yeni_uid"]).exists():
+        raise YonetimHatasi("Bu kart UID artık kullanımda", "cakisma")
+    pin = _rastgele_pin()
+    yeni = Kart(uid=veri["yeni_uid"], hesap=eski.hesap, son_kullanma=kart_yasam.yeni_son_kullanma())
+    yeni.pin_ayarla(pin)
+    yeni.save()
+    kart_butunlugu.muhurle(yeni)
+    kart_yasam.iptal_et_yenilenen(eski, yeni)
+    return {"kart_id": yeni.id, "pin_ilet": (eski.hesap.musteri, pin, "Yeni kartınız tanımlandı")}
 
 
 def _hazirla_kart_pin_sifirla(ham):
@@ -502,6 +549,7 @@ ISLEYICILER = {
     T.GUNLUK_LIMIT: (_hazirla_gunluk_limit, _uygula_gunluk_limit),
     T.TERMINAL_DURUM: (_hazirla_terminal_durum, _uygula_terminal_durum),
     T.KART_TANIMLA: (_hazirla_kart_tanimla, _uygula_kart_tanimla),
+    T.KART_YENILE: (_hazirla_kart_yenile, _uygula_kart_yenile),
     T.KART_PIN_SIFIRLA: (_hazirla_kart_pin_sifirla, _uygula_kart_pin_sifirla),
     T.MUSTERI_TELEFON: (_hazirla_musteri_telefon, _uygula_musteri_telefon),
     T.NAKIT_COZ: (_hazirla_nakit_coz, _uygula_nakit_coz),
@@ -565,13 +613,27 @@ def _suresi_dolduysa_kapat(talep):
     return False
 
 
+def _itiraz_sonucu(talep):
+    """Kapanan talep bir itiraz vakasına bağlıysa vakayı sonuçlandırır (commit sonrası; hata talebi bozmaz)."""
+    if talep.durum == YonetimTalebi.Durum.BEKLIYOR:
+        return
+    from . import itiraz   # döngüsel içe aktarma: itiraz bu modülü kullanır
+    try:
+        itiraz.talep_sonucu(talep)
+    except Exception:
+        import logging
+        logging.getLogger("banka.yonetim_talepleri").exception("İtiraz vakası talep sonucuna bağlanamadı")
+
+
 def suresi_dolanlari_kapat():
     for talep_id in YonetimTalebi.objects.filter(
         durum=YonetimTalebi.Durum.BEKLIYOR, son_tarih__lt=timezone.now()
     ).values_list("id", flat=True):
         with transaction.atomic():
             zincir_kilidi()
-            _suresi_dolduysa_kapat(YonetimTalebi.objects.select_for_update().get(id=talep_id))
+            talep = YonetimTalebi.objects.select_for_update().get(id=talep_id)
+            _suresi_dolduysa_kapat(talep)
+        _itiraz_sonucu(YonetimTalebi.objects.get(id=talep_id))
 
 
 def _uygula(talep):
@@ -648,6 +710,7 @@ def oy_ver(talep_id, kullanici, karar):
     if hata:
         raise YonetimHatasi(*hata)
     talep.refresh_from_db()
+    _itiraz_sonucu(talep)
     return talep
 
 
@@ -664,4 +727,5 @@ def iptal(talep_id, kullanici):
             raise YonetimHatasi("Talep artık beklemiyor", "durum")
         _kapat(talep, YonetimTalebi.Durum.IPTAL)
         kayit_ekle("yonetim_talebi_iptal", {"talep_id": talep.id, "kullanici": kullanici.get_username()})
+    _itiraz_sonucu(talep)
     return talep

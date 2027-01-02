@@ -14,7 +14,11 @@ from django.utils import timezone
 from . import nakit
 from .models import Hesap, HesapHareketi, Islem, Kaset
 
-MUSTERI_ISLEMLERI = (Islem.Tur.CEKME, Islem.Tur.YATIRMA, Islem.Tur.HAVALE, Islem.Tur.TERS_KAYIT)  # defter satiri yazan islemler
+MUSTERI_ISLEMLERI = (Islem.Tur.CEKME, Islem.Tur.YATIRMA, Islem.Tur.HAVALE, Islem.Tur.TERS_KAYIT,
+                     Islem.Tur.UCRET, Islem.Tur.UCRET_IADE, Islem.Tur.ZARAR)  # defter satiri yazan islemler
+
+# Doğal bakiyesi BORÇ tarafında artan hesaplar (varlık/gider): nakit kasası ve zarar hesabı. Müşteri ve gelir hesaplarında ALACAK artırır.
+BORC_DOGAL = (Hesap.Tur.KASA, Hesap.Tur.ZARAR)
 
 
 # Elle (dört gözlü) ters kayıt: yalnızca havale ve yatırma, yalnızca bu nedenlerle (nakit çekme teslim akışıyla geri alınır)
@@ -28,7 +32,7 @@ def _para(d):
 
 def etki(hesap, yon):
     """Bu satırın hesabın (doğal) bakiyesine etkisi: +1 ya da -1."""
-    if hesap.tur == Hesap.Tur.KASA:
+    if hesap.tur in BORC_DOGAL:
         return 1 if yon == HesapHareketi.Yon.BORC else -1
     return 1 if yon == HesapHareketi.Yon.ALACAK else -1
 
@@ -52,8 +56,44 @@ def hesaplanan_bakiye(hesap):
     )
     borc = satirlar["borc"] or Decimal("0")
     alacak = satirlar["alacak"] or Decimal("0")
-    net = (borc - alacak) if hesap.tur == Hesap.Tur.KASA else (alacak - borc)
+    net = (borc - alacak) if hesap.tur in BORC_DOGAL else (alacak - borc)
     return hesap.acilis_bakiyesi + net
+
+
+def _ucret_sorunlari():
+    """Ücret, ücret iadesi ve zarar kayıtlarının kaynak işlemle tutarlılığı. Boş liste = sağlam.
+
+    * UCRET: uygulanmış bir çekme/havaleden türemeli, aynı hesapta.
+    * UCRET_IADE: uygulanmış bir UCRET'i (aynı tutar, aynı hesap) geri almalı ve ücretin işlemi gerçekten ters kaydedilmiş olmalı.
+    * ZARAR: başarısız (borçlandırılamayan) bir nakit çekmeden türemeli, aynı tutarda.
+    """
+    sorunlar = []
+    U = Islem.Durum.UYGULANDI
+    for u in Islem.objects.filter(tur=Islem.Tur.UCRET, durum=U).select_related("kaynak_islem"):
+        k = u.kaynak_islem
+        if k is None or k.durum != U or k.tur not in (Islem.Tur.CEKME, Islem.Tur.HAVALE) or k.hesap_id != u.hesap_id:
+            sorunlar.append({"islem": u.id, "sorun": "ucretin_kaynagi_gecersiz"})
+    for i in Islem.objects.filter(tur=Islem.Tur.UCRET_IADE, durum=U).select_related("kaynak_islem__kaynak_islem"):
+        u = i.kaynak_islem
+        ana = u.kaynak_islem if u is not None else None
+        ters_var = ana is not None and (ana.teslim == Islem.Teslim.GERI_ALINDI
+                                        or Islem.objects.filter(tur=Islem.Tur.TERS_KAYIT, ters_islem=ana, durum=U).exists())
+        if u is None or u.tur != Islem.Tur.UCRET or u.tutar != i.tutar or u.hesap_id != i.hesap_id or not ters_var:
+            sorunlar.append({"islem": i.id, "sorun": "iade_gecersiz"})
+    for z in Islem.objects.filter(tur=Islem.Tur.ZARAR, durum=U).select_related("kaynak_islem"):
+        k = z.kaynak_islem
+        if k is None or k.tur != Islem.Tur.CEKME or k.durum != Islem.Durum.BASARISIZ or k.tutar != z.tutar:
+            sorunlar.append({"islem": z.id, "sorun": "zarar_kaynagi_gecersiz"})
+    return sorunlar
+
+
+def gelir_zarar_toplami():
+    """(gelir, zarar) hesaplarının defterden hesaplanan bakiyesi; hesap yoksa 0."""
+    sonuc = []
+    for tur in (Hesap.Tur.GELIR, Hesap.Tur.ZARAR):
+        h = Hesap.objects.filter(tur=tur).first()
+        sonuc.append(hesaplanan_bakiye(h) if h else Decimal("0.00"))
+    return tuple(sonuc)
 
 
 def mutabakat(tarih=None):
@@ -103,6 +143,7 @@ def mutabakat(tarih=None):
         if (o is None or o.durum != Islem.Durum.UYGULANDI or o.hesap_id != t.hesap_id
                 or not (((tam or kismi) and o.tur == Islem.Tur.CEKME) or elle)):
             tutarsiz_ters.append(t.id)
+    ucret_sorunlari = _ucret_sorunlari()
     tersi_olmayan = sorted(
         Islem.objects.filter(teslim__in=[Islem.Teslim.GERI_ALINDI, Islem.Teslim.KISMI])
         .exclude(id__in=Islem.objects.filter(ters_islem__isnull=False).values("ters_islem_id"))
@@ -143,6 +184,7 @@ def mutabakat(tarih=None):
     bloke_sapmalari = bloke_butunlugu.sapmalar()
 
     zincir = zinciri_dogrula()
+    gelir, zarar = gelir_zarar_toplami()
 
     gun = tarih or timezone.localdate()
     gun_basi = timezone.make_aware(datetime.datetime.combine(gun, datetime.time.min))
@@ -157,7 +199,7 @@ def mutabakat(tarih=None):
     )
     return {
         "saglam": (not (bakiye_farklari or dengesiz or hareketsiz or yetim or tutarsiz_ters or tersi_olmayan
-                        or kaset_farklari)
+                        or kaset_farklari or ucret_sorunlari)
                    and zincir["saglam"] and politika_durumu != "tutarsiz" and personel_durumu != "tutarsiz"
                    and kart_durumu != "tutarsiz" and not muhursuz_kartlar
                    and not bloke_sapmalari),
@@ -170,6 +212,8 @@ def mutabakat(tarih=None):
         "tersi_olmayan_geri_alinanlar": tersi_olmayan,
         "belirsiz_teslimler": belirsiz_teslim,
         "kaset_farklari": kaset_farklari,
+        "ucret_sorunlari": ucret_sorunlari,
+        "gelir": _para(gelir), "zarar": _para(zarar),
         "politika": politika_durumu,
         "personel": personel_durumu,
         "kart": kart_durumu,

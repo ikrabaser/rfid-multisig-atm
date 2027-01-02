@@ -14,8 +14,8 @@ from django.db import IntegrityError, transaction
 from django.db.models import F, Q, Sum
 from django.utils import timezone
 
-from . import (baglam, bildirim, bloke_butunlugu, kart_butunlugu, kart_imzasi, kilit, ledger, ml_golge, nakit, personel_butunlugu, provizyon, risk,
-               politika_degisikligi, rbac)
+from . import (baglam, bildirim, bloke_butunlugu, kart_butunlugu, kart_imzasi, kilit, ledger, kart_yasam, ml_golge, nakit, personel_butunlugu, provizyon, risk,
+               politika_degisikligi, rbac, ucret)
 from .hashlog import kayit_ekle
 from .models import (Hesap, HesapHareketi, Islem, Kart, Onay, OnayTalebi, Personel, Politika,
                      Rol, Terminal, uid_duzelt)
@@ -79,7 +79,7 @@ def kart_tipi(uid, imza=None):
             kart_butunlugu.ihlal_kaydet(kart)
             return "BLOKE"
         bloke = kart.bloke or bloke_butunlugu.beklenen_bloke_mu("kart", kart.id, uid)
-        if bloke:
+        if bloke or kart_yasam.suresi_doldu_mu(kart):   # süresi dolan kart terminalde "bloke" gibi görünür (protokol değişmez)
             return "BLOKE"
         try:
             _imza_kontrol(kart, uid, imza)
@@ -142,6 +142,9 @@ def musteri_giris(uid, pin, imza=None):
         kart_butunlugu.ihlal_kaydet(kart)
         raise IslemHatasi("Kart doğrulanamadı; şubeye başvurun", "kart_butunluk")
     _imza_kontrol(kart, uid, imza)   # PIN'den ONCE: imzasiz/klon kart PIN denemesi sayacini da kurcalayamaz
+    if kart_yasam.suresi_doldu_mu(kart):
+        kayit_ekle("kart_suresi_dolmus", {"uid": uid, "son_kullanma": kart.son_kullanma.isoformat()})
+        raise IslemHatasi("Kartın süresi dolmuş; şubeden yenileyin", "kart_suresi")
     _pin_kontrol(kart, pin, uid)
     kayit_ekle("giris", {"uid": uid, "hesap_no": kart.hesap.hesap_no})
     token = signing.TimestampSigner(salt=TOKEN_TUZU).sign(str(kart.id))
@@ -207,7 +210,7 @@ def _token_coz(token):
     except signing.BadSignature:  # SignatureExpired de buna dahil
         raise IslemHatasi("Oturum süresi doldu", "oturum")
     kart = Kart.objects.select_related("hesap").filter(id=int(deger)).first()
-    if kart is None or kart.bloke:
+    if kart is None or kart.bloke or kart_yasam.suresi_doldu_mu(kart):
         raise IslemHatasi("Oturum geçersiz", "oturum")
     return kart
 
@@ -365,7 +368,7 @@ def _islem_kontrolleri(hesap, tur, tutar):
     """
     gereken, en_az = 0, int(Rol.GOREVLI)
     if tur in (Islem.Tur.CEKME, Islem.Tur.HAVALE):
-        if provizyon.kullanilabilir(hesap) < tutar:   # bakiye - aktif provizyonlar
+        if provizyon.kullanilabilir(hesap) < tutar + ucret.hesapla(hesap, tur, tutar):   # bakiye - aktif provizyonlar; ücret dahil
             kayit_ekle("islem_reddi_bakiye", {"hesap_no": hesap.hesap_no, "tur": tur, "tutar": para(tutar)})
             return ("Yetersiz bakiye", "bakiye", {}), gereken, en_az
         if tur == Islem.Tur.CEKME and _kasa_hesabi().bakiye < tutar:
@@ -435,6 +438,8 @@ def islem_baslat(token, tur, tutar, hedef_hesap_no=None, anahtar=None):
             # oturum acikken kart bloke edildi (risk motoru, 3. yanlis PIN) ya da bloke alani onaysiz sifirlandi (log
             # bloke diyor): token'la devam edilemez
             hata, gereken, en_az = ("Kart bloke edildi", "bloke", {}), 0, int(Rol.GOREVLI)
+        elif tekrar is None and kart_yasam.suresi_doldu_mu(kart):
+            hata, gereken, en_az = ("Kartın süresi dolmuş", "kart_suresi", {}), 0, int(Rol.GOREVLI)
         elif tekrar is None:
             hata, gereken, en_az = _islem_kontrolleri(hesap, tur, tutar)
             if hata is None and tur in (Islem.Tur.CEKME, Islem.Tur.HAVALE):
@@ -511,10 +516,11 @@ def _uygula(islem):
     Y = HesapHareketi.Yon
 
     basarisizlik = None
+    ucret_tutari = ucret.hesapla(kaynak, islem.tur, tutar, haric_islem=islem) if islem.tur in (Islem.Tur.CEKME, Islem.Tur.HAVALE) else Decimal("0.00")
     if islem.tur == Islem.Tur.CEKME:
         if kasa_id is None:
             basarisizlik = "kasa hesabı yok"
-        elif provizyon.kullanilabilir(kaynak, haric_islem=islem) < tutar:   # islemin kendi provizyonu sayilmaz
+        elif provizyon.kullanilabilir(kaynak, haric_islem=islem) < tutar + ucret_tutari:   # islemin kendi provizyonu sayilmaz
             basarisizlik = "yetersiz bakiye"
         elif kilitli[kasa_id].bakiye < tutar:
             basarisizlik = "kasada nakit yok"
@@ -522,7 +528,7 @@ def _uygula(islem):
         if kasa_id is None:
             basarisizlik = "kasa hesabı yok"
     elif islem.tur == Islem.Tur.HAVALE:
-        if provizyon.kullanilabilir(kaynak, haric_islem=islem) < tutar:
+        if provizyon.kullanilabilir(kaynak, haric_islem=islem) < tutar + ucret_tutari:
             basarisizlik = "yetersiz bakiye"
 
     plan = None
@@ -555,6 +561,7 @@ def _uygula(islem):
         ledger.hareket_ekle(islem, kaynak, Y.BORC, tutar)
         ledger.hareket_ekle(islem, hedef, Y.ALACAK, tutar)
         hedef.save(update_fields=["bakiye"])
+    ucret.yaz(islem, kaynak, ucret_tutari)   # ücret ayrı UCRET işlemi: müşteri BORÇ, gelir ALACAK (tarife kapalıysa 0)
     kaynak.save(update_fields=["bakiye"])
 
     islem.durum = Islem.Durum.UYGULANDI
@@ -567,7 +574,7 @@ def _uygula(islem):
     kayit_ekle("islem_uygulandi", {
         "islem_id": islem.id, "tur": islem.tur, "tutar": para(tutar),
         "hesap_no": kaynak.hesap_no, "yeni_bakiye": para(kaynak.bakiye),
-        "hedef_hesap_id": islem.hedef_hesap_id, "dagitim": islem.dagitim_plani,
+        "hedef_hesap_id": islem.hedef_hesap_id, "dagitim": islem.dagitim_plani, "ucret": para(ucret_tutari),
     })
     return True
 
@@ -618,6 +625,8 @@ def _ters_kayit_uygula(orijinal, neden, tutar=None, teslim=None):
     ters.durum = Islem.Durum.UYGULANDI
     ters.tamamlanma = simdi()
     ters.save(update_fields=["durum", "tamamlanma"])
+    if teslim == Islem.Teslim.GERI_ALINDI and tutar == orijinal.tutar:
+        ucret.iade(orijinal, musteri)   # para hiç verilmediyse ücret de alınmaz
     orijinal.teslim = teslim
     orijinal.save(update_fields=["teslim", "verilen_plani", "iade_tutari"])
     kayit_ekle("ters_kayit", {
@@ -679,6 +688,7 @@ def _elle_ters_kayit_islemi(islem_id, neden, yapan, gerekce, ek=None):
     ters.durum = Islem.Durum.UYGULANDI
     ters.tamamlanma = simdi()
     ters.save(update_fields=["durum", "tamamlanma"])
+    ucret.iade(orijinal, kilitli[orijinal.hesap_id])   # havalenin ücreti de geri verilir
     kayit_ekle("ters_kayit", {
         "orijinal_islem_id": orijinal.id, "ters_islem_id": ters.id, "tutar": para(orijinal.tutar),
         "orijinal_tutar": para(orijinal.tutar), "neden": neden, "hesap_no": orijinal.hesap.hesap_no,

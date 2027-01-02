@@ -7,7 +7,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from banka import kart_butunlugu, personel_butunlugu, politika_degisikligi, rbac
-from banka import nakit
+from banka import kart_yasam, nakit, ucret
 from banka.models import Hesap, Kart, Kaset, Musteri, Personel, Politika, Rol, Terminal
 
 # DEMO verisi. UID'ler sahte; admin panelinden kendi kartlarının UID'si ile değiştir.
@@ -80,6 +80,11 @@ class Command(BaseCommand):
                 acilis_bakiyesi=Decimal(KASA_NAKIT), bakiye=Decimal(KASA_NAKIT),
             )
             self.stdout.write(f"Nakit kasa hesabı: {KASA_HESAP_NO}  bakiye {KASA_NAKIT}")
+        for tur, hesap_no in ucret.HESAP_NOLARI.items():   # ücret geliri ve üstlenilen risk (zarar) hesapları
+            if not Hesap.objects.filter(tur=tur).exists():
+                banka = Hesap.objects.filter(tur=Hesap.Tur.KASA).first().musteri
+                Hesap.objects.create(musteri=banka, hesap_no=hesap_no, tur=tur, acilis_bakiyesi=Decimal("0.00"), bakiye=Decimal("0.00"))
+                self.stdout.write(f"{tur} hesabı: {hesap_no}")
 
         for ad, hesap_no, bakiye, uid, pin in MUSTERILER:
             Musteri.objects.filter(hesaplar__hesap_no=hesap_no, telefon="").update(
@@ -90,7 +95,7 @@ class Command(BaseCommand):
             hesap = Hesap.objects.create(
                 musteri=musteri, hesap_no=hesap_no, acilis_bakiyesi=Decimal(bakiye), bakiye=Decimal(bakiye)
             )
-            kart = Kart(uid=uid, hesap=hesap)
+            kart = Kart(uid=uid, hesap=hesap, son_kullanma=kart_yasam.yeni_son_kullanma())
             kart.pin_ayarla(pin)
             kart.save()
             kart_butunlugu.muhurle(kart)

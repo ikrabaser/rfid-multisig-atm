@@ -26,9 +26,10 @@ from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
-from . import baglam, bildirim, kart_imzasi, kilit, provizyon, services
+from . import baglam, bildirim, kart_imzasi, kart_yasam, kilit, provizyon, services, ucret
 from .hashlog import kayit_ekle
 from .models import (Hesap, Islem, Kart, StandInBelgesi, StandInIslemi, StandInKart, Terminal, uid_duzelt)
 
@@ -61,7 +62,9 @@ def _iso(an):
 
 def _uygun_kartlar():
     """İmzalı okutma yapmış (imza sayacı > 0), bloke olmayan müşteri kartları; en son okutulanlar önce, en çok AZAMI_KART."""
-    return list(Kart.objects.select_related("hesap").filter(bloke=False, hesap__tur=Hesap.Tur.MUSTERI, imza_sayaci__gt=0)
+    bugun = kart_yasam.bugun()
+    return list(Kart.objects.select_related("hesap").filter(bloke=False, durum=Kart.Durum.AKTIF, hesap__tur=Hesap.Tur.MUSTERI, imza_sayaci__gt=0)
+                .filter(Q(son_kullanma__isnull=True) | Q(son_kullanma__gte=bugun))
                 .order_by("-imza_zamani", "id")[:settings.STANDIN_AZAMI_KART])
 
 
@@ -109,7 +112,15 @@ def belge_uret(terminal_kodu):
         "belge_id": belge_id, "terminal": terminal_kodu, "baslangic": _iso(simdi), "bitis": _iso(bitis),
         "islem_limiti": _para(settings.STANDIN_ISLEM_LIMITI), "kart_limiti": _para(settings.STANDIN_KART_LIMITI),
         "terminal_limiti": _para(settings.STANDIN_TERMINAL_LIMITI), "tutar_kati": TUTAR_KATI, "kartlar": kartlar,
+        "negatif": kart_yasam.negatif_liste(),
     }
+
+
+def negatif():
+    """Köprüye negatif liste (bloke/iptal/süresi dolmuş kartlar): çevrimiçiyken sık sık alınır, çevrimdışıyken reddetmekte kullanılır."""
+    if not settings.STANDIN_ACIK:
+        raise StandInHatasi("Stand-in kapalı", "standin_kapali")
+    return {"negatif": kart_yasam.negatif_liste()}
 
 
 def iptal(belge_id, yapan, neden):
@@ -209,6 +220,12 @@ def _islem_isle(kayit_id, zaman, veri, terminal_kodu):
             uyarilar.append("belge_iptal")
         if kart.bloke:
             uyarilar.append("bloke_kart")
+            if kart.durum_zamani and zaman > kart.durum_zamani:
+                uyarilar.append("bloke_sonrasi_islem")        # terminal negatif listeyi alamamıştı
+        if kart.durum in kart_yasam.KALICI:
+            uyarilar.append("iptal_edilmis_kart")
+        if kart_yasam.suresi_doldu_mu(kart):
+            uyarilar.append("kart_suresi_dolmus")
 
         Kart.objects.filter(id=kart.id).update(imza_sayaci=sayac, imza_zamani=timezone.now())   # sayaç ilerler: eski okutma tekrar geçmez
         islem = Islem.objects.create(hesap=hesap, tur=Islem.Tur.CEKME, tutar=tutar, baslatan_uid=uid, anahtar=f"SI{kayit_id[:30]}",
@@ -216,6 +233,8 @@ def _islem_isle(kayit_id, zaman, veri, terminal_kodu):
         if sk is not None and sk.provizyon_id:
             provizyon.kismi_tahsil(sk.provizyon_id, tutar)   # ayrılan limit önce düşülür (çekme kendi provizyonuna takılmasın)
         basarili = services._uygula(islem)
+        if not basarili:
+            ucret.zarar_yaz(islem, "standin")   # para verildi ama borçlanamadı: kayıp defterde gerçek bir kayıt olur
         if sk is not None:
             StandInKart.objects.filter(id=sk.id).update(kullanilan=sk.kullanilan + tutar)
         durum = StandInIslemi.Durum.UYGULANDI if basarili else StandInIslemi.Durum.RISK_USTLENILDI

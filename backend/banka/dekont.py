@@ -13,6 +13,7 @@ import json
 from decimal import Decimal
 
 from django.conf import settings
+from django.db.models import Sum
 
 from . import hashlog
 from .models import HesapHareketi, Islem, LogKaydi
@@ -77,6 +78,8 @@ def olustur(islem):
         {"hesap": maske(h.hesap.hesap_no), "yon": h.yon, "tutar": _para(h.tutar), "bakiye_sonrasi": _para(h.bakiye_sonrasi)}
         for h in HesapHareketi.objects.filter(islem=islem).select_related("hesap").order_by("id")
     ]
+    ucret = Islem.objects.filter(kaynak_islem=islem, tur=Islem.Tur.UCRET, durum=Islem.Durum.UYGULANDI
+                                 ).aggregate(t=Sum("tutar"))["t"] or Decimal("0.00")
     icerik = {
         "surum": SURUM,
         "referans": referans(islem),
@@ -89,6 +92,7 @@ def olustur(islem):
         "terminal": islem.terminal,
         "teslim": islem.teslim,
         "ters_edilen_islem_id": islem.ters_islem_id,
+        "ucret": _para(ucret),
         "hareketler": hareketler,
         "zincir": {"sira": kayit.sira, "hash": kayit.hash, "olay": olay} if kayit else None,
     }

@@ -120,5 +120,11 @@ def standin_belge(g):
 
 
 @kopru_endpoint
+def standin_negatif(g):
+    """Çevrimdışı terminale güncel negatif liste (bloke, iptal, süresi dolmuş kartlar)."""
+    return standin.negatif()
+
+
+@kopru_endpoint
 def teslim(g):
     return services.teslim_bildir(g.get("islem_id"), g.get("durum"), g.get("verilen"))

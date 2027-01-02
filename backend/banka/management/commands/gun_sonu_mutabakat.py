@@ -32,6 +32,7 @@ class Command(BaseCommand):
         else:
             w("  (yok)")
         w(f"İşlem durumları: {r['durumlar'] or '(yok)'}")
+        w(f"Gelir hesabı (ücretler): {r['gelir']}   Zarar hesabı (üstlenilen risk): {r['zarar']}")
 
         sorunlar = []
         for f in r["bakiye_farklari"]:
@@ -44,6 +45,8 @@ class Command(BaseCommand):
             sorunlar.append(f"Uygulanmamış işleme ait defter hareketleri: {r['yetim_hareketler']}")
         if r["tutarsiz_ters_kayitlar"]:
             sorunlar.append(f"Orijinaliyle uyuşmayan ters kayıtlar: {r['tutarsiz_ters_kayitlar']}")
+        if r["ucret_sorunlari"]:
+            sorunlar.append(f"Kaynağıyla uyuşmayan ücret/iade/zarar kayıtları: {r['ucret_sorunlari']}")
         if r["tersi_olmayan_geri_alinanlar"]:
             sorunlar.append(f"Geri alındı işaretli ama ters kaydı olmayan işlemler: {r['tersi_olmayan_geri_alinanlar']}")
         for f in r["kaset_farklari"]:

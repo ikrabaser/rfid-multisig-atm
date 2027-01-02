@@ -5,7 +5,7 @@ from . import politika_degisikligi, yonetim_talepleri
 from .models import (ArizaVakasi, Bildirim, Hesap, HesapHareketi, Islem, Kaset, Kart, LogKaydi, Musteri, Onay,
                      OnayTalebi, Personel, Politika, PolitikaDegisikligi, PolitikaDegisiklikOyu, Rol, SimulasyonKosusu,
                      Provizyon, StandInBelgesi, StandInIslemi, Terminal, TerminalGunlukKaydi, YonetimOyu,
-                     YonetimTalebi)
+                     YonetimTalebi, Itiraz)
 from .politika_degisikligi import PolitikaHatasi
 from .yonetim_talepleri import YonetimHatasi
 
@@ -14,8 +14,8 @@ from .yonetim_talepleri import YonetimHatasi
 class KartAdmin(admin.ModelAdmin):
     """Salt okunur. Kart tanımlama ve PIN sıfırlama 'Yönetim talepleri' (maker-checker) ile yapılır, yeni PIN
     müşterinin kendi telefonuna SMS ile gider; bloke kaldırma da talep ile. Admin hiçbir PIN'i bilemez ya da belirleyemez."""
-    list_display = ("uid", "hesap", "bloke", "hatali_deneme")
-    list_filter = ("bloke",)
+    list_display = ("uid", "hesap", "durum", "bloke", "son_kullanma", "hatali_deneme")
+    list_filter = ("bloke", "durum")
     exclude = ("pin_hash", "mac")
 
     def has_add_permission(self, request):
@@ -292,6 +292,8 @@ def _ham(veri):
         return {"hesap_no": veri.get("hedef_no"), "kart_uid": veri.get("kart_uid")}
     if tur == T.KART_PIN_SIFIRLA:
         return {"kart_id": veri.get("hedef_no")}
+    if tur == T.KART_YENILE:
+        return {"kart_id": veri.get("hedef_no"), "yeni_uid": veri.get("kart_uid")}
     if tur == T.MUSTERI_TELEFON:
         return {"musteri_id": veri.get("hedef_no"), "yeni_telefon": veri.get("telefon")}
     if tur == T.NAKIT_COZ:
@@ -398,3 +400,11 @@ class YonetimOyuAdmin(SadeceOkunur):
 admin.site.site_header = "VAULTIX Yönetim"
 admin.site.site_title = "VAULTIX"
 admin.site.index_title = "Yönetim paneli"
+
+
+@admin.register(Itiraz)
+class ItirazAdmin(SadeceOkunur):
+    """İtiraz vakaları salt okunur: açma, inceleme ve karar `itiraz` komutuyla yapılır; iade, dört göz yönetim talebiyle."""
+    list_display = ("id", "islem", "hesap", "neden", "durum", "analist", "olusturma", "son_tarih")
+    list_filter = ("durum", "neden")
+    search_fields = ("hesap__hesap_no", "islem__id")

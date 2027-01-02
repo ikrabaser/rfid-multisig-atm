@@ -45,6 +45,10 @@ def aciklama(hareket):
         if hedef_bu_hesap:
             return f"Gelen havale ({maske(i.hesap.hesap_no)})"
         return f"Giden havale ({maske(i.hedef_hesap.hesap_no)})" if i.hedef_hesap_id else "Giden havale"
+    if i.tur == Islem.Tur.UCRET:
+        return f"İşlem ücreti: işlem #{i.kaynak_islem_id}"
+    if i.tur == Islem.Tur.UCRET_IADE:
+        return f"Ücret iadesi: işlem #{i.kaynak_islem.kaynak_islem_id}"
     if i.tur == Islem.Tur.TERS_KAYIT:
         return f"Ters kayıt: işlem #{i.ters_islem_id}" + (f" ({i.ters_neden})" if i.ters_neden else "")
     return i.get_tur_display()

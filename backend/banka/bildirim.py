@@ -248,8 +248,10 @@ def islem_sms(islem):
     if islem.tutar < settings.ISLEM_SMS_ESIGI:
         return
     h = islem.hesap
+    ucret = Islem.objects.filter(kaynak_islem=islem, tur=Islem.Tur.UCRET, durum=Islem.Durum.UYGULANDI).first()
+    ucret_metni = f" İşlem ücreti: {tl(ucret.tutar)}." if ucret else ""
     if islem.tur == Islem.Tur.HAVALE:
-        metin = (f"{maske(h.hesap_no)} hesabınızdan {maske(islem.hedef_hesap.hesap_no)} hesabına {tl(islem.tutar)} havale yapıldı. "
+        metin = (f"{maske(h.hesap_no)} hesabınızdan {maske(islem.hedef_hesap.hesap_no)} hesabına {tl(islem.tutar)} havale yapıldı.{ucret_metni} "
                  f"Kullanılabilir bakiye: {_kullanilabilir(h)}.")
         _musteriye_sms(h.musteri, "Havale", metin, "islem_sms")
         alici = islem.hedef_hesap
@@ -260,7 +262,7 @@ def islem_sms(islem):
     metin = f"{maske(h.hesap_no)} hesabınızdan {tl(islem.tutar)} çekildi." if islem.tur == Islem.Tur.CEKME else \
         f"{maske(h.hesap_no)} hesabınıza {tl(islem.tutar)} yatırıldı."
     _musteriye_sms(h.musteri, "Para çekme" if islem.tur == Islem.Tur.CEKME else "Para yatırma",
-                   f"{metin} Kullanılabilir bakiye: {_kullanilabilir(h)}.", "islem_sms")
+                   f"{metin}{ucret_metni} Kullanılabilir bakiye: {_kullanilabilir(h)}.", "islem_sms")
 
 
 def provizyon_acildi(p):
@@ -283,6 +285,53 @@ def standin_uyarisi(kayit):
     metin = (f"Çevrimdışı (stand-in) çekme {ozet}. Kart {kayit.kart_uid or '-'}, {tl(kayit.tutar)}, "
              f"belge {kayit.belge.belge_id[:8] if kayit.belge_id else '-'}.")
     return yetkililere_bildir("standin_uyari", "Stand-in işlem uyarısı", metin, en_az_rol=Rol.MUDUR_YRD)
+
+
+ITIRAZ_SMS = {
+    "acildi": "itirazınız alındı. İnceleme sonucu telefonunuza bildirilecektir",
+    "reddedildi": "itirazınız incelendi ve reddedildi. Ayrıntı için şubemize başvurabilirsiniz",
+    "kabul": "itirazınız kabul edildi; tutar hesabınıza iade edildi",
+    "iptal": "itirazınız talebiniz üzerine kapatıldı",
+}
+
+
+def itiraz_sms(itiraz, sonuc):
+    """İtiraz vakasının açılış/kapanışında müşterinin kendi telefonuna (vaka no ve işlem; gerekçe ve iç not SMS'e girmez)."""
+    i = itiraz.islem
+    metin = (f"Vaka {itiraz.no}: {i.get_tur_display()} işlemi ({tl(i.tutar)}, #{i.id}) için {ITIRAZ_SMS[sonuc]}.")
+    if sonuc == "acildi":
+        metin += f" Hedef sonuç tarihi: {timezone.localtime(itiraz.son_tarih):%d.%m.%Y}."
+    return _musteriye_sms(itiraz.hesap.musteri, "İtiraz vakası", metin, "itiraz")
+
+
+def itiraz_acildi(itiraz):
+    """Yeni vaka: yetkililere bilgi."""
+    i = itiraz.islem
+    return yetkililere_bildir("itiraz_acildi", f"Yeni itiraz {itiraz.no}",
+                              f"{itiraz.get_neden_display()}: işlem #{i.id} ({i.get_tur_display()}, {tl(i.tutar)}, hesap {itiraz.hesap.hesap_no}). "
+                              f"Hedef sonuç tarihi {timezone.localtime(itiraz.son_tarih):%d.%m.%Y}.", en_az_rol=Rol.GOREVLI)
+
+
+def itiraz_iade_sorunu(itiraz, talep):
+    """Kabul edilen itirazın iade talebi uygulanamadı: yönetime bilgi (vaka yeniden incelemede)."""
+    return yetkililere_bildir("itiraz_iade_sorunu", f"İtiraz {itiraz.no}: iade yapılamadı",
+                              f"Kabul edilen itirazın iade talebi #{talep.id} {talep.get_durum_display().lower()}; "
+                              f"işlem #{itiraz.islem_id} için vaka yeniden incelemede.", en_az_rol=Rol.MUDUR_YRD)
+
+
+KART_SMS = {
+    "KAYIP": "kayıp bildirimi üzerine bloke edildi ve iptal edilecektir",
+    "CALINTI": "çalıntı bildirimi üzerine bloke edildi ve iptal edilecektir",
+    "GECICI": "talebiniz üzerine geçici olarak bloke edildi",
+}
+
+
+def kart_yasam_sms(kart, neden):
+    """Kart bloke edilince müşterinin kendi telefonuna. Kart numarası yalnızca son 4 karakterle anılır."""
+    son = kart.uid[-4:]
+    ek = " Yeni kart için şubemize başvurabilirsiniz." if neden in ("KAYIP", "CALINTI") else \
+        " Blokenin kaldırılması için şubemize başvurun."
+    _musteriye_sms(kart.hesap.musteri, "Kart blokesi", f"**{son} sonlu kartınız {KART_SMS[neden]}.{ek}", "kart_yasam")
 
 
 def pin_degisti(musteri):
