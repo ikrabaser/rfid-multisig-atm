@@ -90,6 +90,9 @@ politika, onay kuralları, defter ve log tamamen sunucudadır.
 | **Yetkili bütünlüğü**: sahte yetkili/rol/PIN değişikliği veritabanından yapılırsa onaylar kapanır | `personel_butunlugu.py` | `python manage.py personel_goruntu_al` |
 | **Elle ters kayıt**: yanlış havale/yatırma dört göz onayıyla, orijinal satırlara dokunmadan ters kaydedilir | `services._elle_ters_kayit_islemi`, `yonetim_talepleri.py` | `python manage.py ters_kayit_talep` |
 | **Ön provizyon (hold) ve müşteri işlem SMS'i**: onay bekleyen işlem parayı tutar; elle provizyon tahsil/serbest; her işlem müşterinin telefonuna bildirilir | `provizyon.py`, `bildirim.islem_sms` | `python manage.py provizyon liste` |
+| **Ücret (komisyon) motoru ve zarar hesabı**: havale ücreti, ayda N ücretsiz çekme, ücret iadesi; banka gelir ve zarar hesapları defterde | `ucret.py`, `ledger.py` | `.env`'de `UCRET_ACIK=true` |
+| **İtiraz (dispute) vakası**: müşteri işleme itiraz eder, analist inceler; kabul dört göz iade talebiyle, ret gerekçeyle kapanır, her adımda SMS | `itiraz.py` | `python manage.py itiraz liste` |
+| **Kart yaşam döngüsü**: kayıp/çalıntı/geçici blokaj, son kullanma, dört göz kart yenileme; bloke/iptal kartlar çevrimdışı terminale negatif listeyle bildirilir | `kart_yasam.py`, `bloke_butunlugu.py` | `python manage.py kart_yasam liste` |
 | **Çevrimdışı (stand-in) mod**: sunucu kesilince imzalı kartla küçük nakit çekme; belge, provizyonla ayrılmış limit, yüklemede yeniden doğrulama | `standin.py`, `bridge/standin.py` | `python manage.py standin liste`, köprüde `--standin` |
 | **Ters kayıt + para teslimi**: para alınmazsa çekme otomatik geri alınır (orijinal satırlara dokunmadan) | `services.teslim_bildir` | çekimde 8 sn içinde A tuşuna basma |
 | **Banknot stoğu ve para dağıtımı**: tutar eldeki banknotlarla bölünür ve rezerve edilir; sıkışma, eksik verme ve bağlantı kopması güvenli yönetilir | `nakit.py`, `services.teslim_bildir`, `nakit_coz` | simülatörde "Para dağıtıcı" paneli, `python manage.py nakit_durumu` |
@@ -356,6 +359,9 @@ Bakiye tek bir sayı değildir; her para hareketi, toplamı sıfır olan borç/a
 | Çekme | müşteri hesabı | kasa |
 | Yatırma | kasa | müşteri hesabı |
 | Havale | gönderen müşteri | alıcı müşteri |
+| İşlem ücreti | müşteri hesabı | banka gelir hesabı (900001) |
+| Ücret iadesi | banka gelir hesabı | müşteri hesabı |
+| Zarar kaydı (stand-in riski) | banka zarar hesabı (900002) | kasa |
 
 `Hesap.bakiye` hızlı okuma için tutulan önbelleğdir. `Hesap.acilis_bakiyesi` + defterin net etkisi gerçek bakiyedir.
 
@@ -366,7 +372,33 @@ python manage.py gun_sonu_mutabakat --tarih 2026-11-05
 
 Komut şunları karşılaştırır, fark varsa çıkış kodu 1 verir ve sonucu denetim loguna yazar:
 kayıtlı bakiye ↔ defterden hesaplanan bakiye, her işlemde borç = alacak = tutar, uygulanmış işlemin defter satırı olması,
-uygulanmamış işleme ait yetim satır olmaması, hash zincirinin sağlamlığı.
+uygulanmamış işleme ait yetim satır olmaması, ücret/iade/zarar kayıtlarının kaynak işlemle tutarlılığı, hash zincirinin sağlamlığı.
+Çıktıda gelir ve zarar hesaplarının defterden hesaplanan bakiyesi de görünür.
+
+### Ücret (komisyon) ve zarar hesabı
+
+Bankanın kendi hesapları da defterdedir: `GELIR` (ücret geliri, 900001) ve `ZARAR` (üstlenilen risk, 900002). Gelir hesabı
+müşteri gibi ALACAK ile, zarar hesabı kasa gibi BORÇ ile artar. `seed_demo` ikisini de açar; eksikse ilk kullanımda otomatik açılır.
+
+Ücret, ana işlemin satırlarına dokunmadan **ayrı bir `UCRET` işlemi** olarak yazılır (müşteri BORÇ, gelir ALACAK) ve ana işlemle aynı
+veritabanı işleminde uygulanır. Tarife ayardadır ve varsayılan **kapalıdır** (`UCRET_ACIK=false`):
+
+| Ayar | Varsayılan | Anlamı |
+|---|---|---|
+| `UCRET_HAVALE_ORAN` / `_EN_AZ` / `_EN_COK` | 0,002 / 2,50 / 50 | havale ücreti: tutarın oranı, alt ve üst sınırıyla |
+| `UCRET_UCRETSIZ_CEKME` | 4 | takvim ayında ücretsiz nakit çekme adedi (ters kaydedilenler sayılmaz) |
+| `UCRET_CEKME` | 5 | ücretsiz hakkı aşan her çekmenin ücreti |
+
+- Yatırma ücretsizdir; alıcı havale ücreti ödemez. **İşlem tutarı + ücret kullanılabilir bakiyeyi aşamazsa işlem reddedilir**
+  (onay bekleyen işlemde ücret, işlem uygulanırken o günün tarifesine göre hesaplanır).
+- Para teslim edilmediği için çekme **tam** ters kaydedilirse ve havale/yatırma elle ters kaydedilirse ücret de `UCRET_IADE` ile geri
+  verilir (gelir BORÇ, müşteri ALACAK); eksik vermede (kısmi iade) ücret kalır. İade iki kez yazılamaz.
+- Dekontta `ucret` alanı (mühre dahil), ekstrede ayrı "İşlem ücreti" satırı, müşteri SMS'inde "İşlem ücreti: …" bulunur.
+- **Zarar kaydı:** çevrimdışı (stand-in) çekmede ATM para verdi ama müşteri borçlandırılamadıysa (`RISK_USTLENILDI`), tutar kasadan
+  düşülüp zarar hesabına BORÇ yazılır (`ZARAR` işlemi, kasa ALACAK). Böylece kayıp, defterde ve mutabakatta görünen gerçek bir kayıttır;
+  kasada nakit kalmadıysa yazılamaz ve `zarar_kaydi_yazilamadi` olarak zincire düşer.
+- Mutabakat: ücretin kaynağı uygulanmış bir çekme/havale olmalı, iade gerçekten ters kaydedilmiş işleme ait olmalı, zarar başarısız
+  bir çekmeden aynı tutarla türemeli; aksi halde `ucret_sorunlari` dolar ve mutabakat sağlam sayılmaz.
 
 ## Dekont ve hesap ekstresi
 
@@ -798,6 +830,7 @@ sequenceDiagram
 
 | Konu | Nasıl |
 |---|---|
+| Negatif liste | Bloke, iptal (kayıp/çalıntı/yenilenmiş) ve süresi dolmuş kartlar belgeye hiç girmez; ayrıca `/api/standin/negatif/` ile köprü listeyi çevrimiçiyken en az 30 sn'de bir tazeler. Listedeki kart, elindeki belgede olsa bile **çevrimdışı reddedilir** ("Kart yaşam döngüsü" bölümü) |
 | Belge | `/api/standin/belge/`; köprü çevrimiçiyken ve günlüğü boşken, ömrünün yarısı geçince yeniler. Varsayılan: 60 dk, işlem başına 500 TL, kart başına 1.000 TL, terminal başına 3.000 TL (`STANDIN_*`) |
 | Para güvencesi | Belge verilirken her kartın hesabında limit kadar **provizyon** (`STANDIN` türü) ayrılır; çevrimdışı çekme bu tutardan düşülür, kalan belge bitince serbest kalır. Böylece başka yerde harcanmış paranın çevrimdışı çekilmesi bakiyeyle sınırlanır |
 | Kart doğrulama | Belgede kart anahtarı **yoktur**; her kart için bir sonraki 6 sayacın SHA-256 doğrulayıcısı vardır. Sayaç tek kullanımlıktır (bir imza = bir çekme). Çalınan belge/dosya doğrulayıcıdan imza üretemez |
@@ -806,7 +839,7 @@ sequenceDiagram
 | Günlük | `standin_islem` (belge, kart, tutar, sayaç, MAC) ve `standin_teslim`; PIN ve token yazılmaz. Sunucu dönünce günlük boşalır, köprü sunucudaki sayacın geride kalmaması için önce yükler |
 | Yüklemede doğrulama | Sunucu MAC'i ve sayacı yeniden doğrular, belge/terminal eşleşmesine bakar. **Geçersiz imza ya da tekrarlanan sayaç: `REDDEDILDI`, borçlandırılmaz**, güvenlik olayı olarak zincire yazılır |
 | Limit aşımı, süre dışı, iptal | Para zaten verildiği için borçlandırılır ama `uyarilar` alır ve müdür yardımcısı ve üstüne bildirilir |
-| Bakiye/banknot yetmezse | `RISK_USTLENILDI`: para verildi ama borçlandırılamadı; hesap eksiye düşmez, yöneticilere bildirilir (`python manage.py standin liste --risk`) |
+| Bakiye/banknot yetmezse | `RISK_USTLENILDI`: para verildi ama borçlandırılamadı; hesap eksiye düşmez, kayıp zarar hesabına yazılır ("Ücret (komisyon) ve zarar hesabı"), yöneticilere bildirilir (`python manage.py standin liste --risk`) |
 | Teslim | Normal teslim akışı işler: para alınmadıysa ters kayıt, eksik verildiyse fark iadesi. Teslim sonucu hiç gelmezse çekme `BELIRSIZ` olur ve operatör sayımına (`nakit_coz`) kalır |
 
 ```powershell
@@ -820,13 +853,15 @@ dosyasındadır (git'e girmez).
 
 **Dürüst sınırlar:**
 - Çevrimdışı bir çekmede PIN denetlenmediği için, **imzalı kartı çalan biri** belge süresince en fazla kart limiti (varsayılan 1.000 TL)
-  kadar çekebilir. Kart iptal edilse bile çevrimdışı terminal bunu bilemez; risk bu tavanla sınırlıdır.
+  kadar çekebilir. Kart iptal edildikten sonra negatif listeyi **hiç alamamış** (sunucuya iptalden beri ulaşamamış) bir terminal bunu
+  bilemez; bu çekme yüklenince `iptal_edilmis_kart`/`bloke_sonrasi_islem` uyarısıyla yöneticilere bildirilir, risk o tavanla sınırlıdır.
 - İki terminal aynı kartla çevrimdışı harcayabilir: her belge kendi provizyonunu ayırdığı için toplam yine de hesabın bakiyesini aşamaz,
   ama ikinci belge verilirken kullanılabilir tutar düştüğü için ikinci terminal daha küçük limit alır.
 - Terminalin saati güvenilmez: belge süresi dışında yapıldığı görünen işlem `sure_disi` uyarısı alır.
 - Gerçek donanımda denenmedi; firmware değişmez (köprü aynı protokolle `TAMAM|Cevrimdisi|yerelNo|` döner, ekranda "Bak: Cevrimdisi" görünür).
   Simülatörde "sunucuyu kes" düğmesi yoktur; uçtan uca davranış testlerle doğrulanır.
 - Provizyon sayısı kartla orantılıdır (`STANDIN_AZAMI_KART`, varsayılan 25 kart): gerçek bir bankada bu, pozitif/negatif liste mantığıyla yapılırdı.
+  Negatif liste yalnızca imzalı okutma yapmış kartları kapsar (stand-in'e girebilecek olanlar).
 
 ## Bildirimler
 
@@ -952,6 +987,48 @@ python manage.py ters_kayit_talep 123 --neden HATALI_ISLEM --talep-eden yonetim_
 - Zincir olayı `ters_kayit` `manuel: true`, yapanı, gerekçeyi ve onaylayanları taşır. Mutabakat, elle ters kaydı yalnızca
   aynı hesap + aynı tutar + tanınan neden varsa geçerli sayar. Dekont (`dekont ID`) ters kayıt için de çalışır ve
   müşteriye "dört göz onayıyla elle ters kaydedildi" bildirimi gider.
+
+## İtiraz (dispute) vakası
+
+Mevcut parçaları (elle ters kayıt, nakit çözümü, kart blokajı, SMS) tek bir iş akışına bağlar. Vaka **defter satırı yazmaz**; para yalnızca
+ilgili dört göz talebi uygulanınca oynar.
+
+```mermaid
+stateDiagram-v2
+    [*] --> ACIK: itiraz ac
+    ACIK --> INCELEMEDE: incele
+    ACIK --> IPTAL: müşteri vazgeçti
+    INCELEMEDE --> IPTAL: müşteri vazgeçti
+    INCELEMEDE --> RED: karar RED (gerekçe + SMS)
+    INCELEMEDE --> TERS_BEKLIYOR: karar KABUL (dört göz iade talebi açılır)
+    TERS_BEKLIYOR --> KABUL: talep uygulandı (iade yazıldı, SMS)
+    TERS_BEKLIYOR --> INCELEMEDE: talep reddedildi, düştü ya da uygulanamadı
+```
+
+```powershell
+python manage.py itiraz ac 123 --neden YETKISIZ --acan "Ali (telefon)" --aciklama "Bu havaleyi ben yapmadim" --karti-blokele
+python manage.py itiraz incele 4 --analist "Deniz Analist" --notu "Terminal kaydi ve kart imzasi incelendi"
+python manage.py itiraz karar 4 --sonuc KABUL --analist "Deniz Analist" --gerekce "Kayitlar musteriyi dogruluyor" --talep-eden yonetim_talep
+python manage.py itiraz karar 4 --sonuc RED --analist "Deniz Analist" --gerekce "Islem musterinin kendi kartiyla yapilmis"
+python manage.py itiraz iptal 4 --yapan "Ayse Gorevli" --neden "Musteri vazgecti"
+python manage.py itiraz liste
+python manage.py itiraz gecikenler
+```
+
+- **Açma:** yalnızca uygulanmış çekme/yatırma/havale, işlemden en çok `ITIRAZ_GUN` (varsayılan 120) gün sonra, zaten ters kaydedilmemiş olmalı;
+  bir işlem için aynı anda tek açık vaka olabilir (veritabanı kısıtı da engeller). Nedenler: `YETKISIZ`, `HATALI_TUTAR`, `CIFT_ISLEM`,
+  `PARA_VERILMEDI`, `DIGER`. Vaka no `IT-000012`; müşterinin telefonuna vaka no ve hedef sonuç tarihi (`ITIRAZ_SLA_GUN`, varsayılan 30 gün)
+  gider, yetkililere bilgi düşer. `--karti-blokele`, **yetkisiz işlem** itirazında işlemi yapan kartı geçici bloke eder ("Kart yaşam döngüsü").
+- **İnceleme ve karar:** analist vakayı üstlenir (notlar zaman damgalı birikir); karar için önce incelemeye alınmalıdır. **RED** gerekçe ister
+  (en az 10 karakter); gerekçe ve iç notlar müşteriye SMS'le gitmez.
+- **KABUL para vermez, iade talebi açar:** havale/yatırma için `ELLE_TERS_KAYIT` (neden `MUSTERI_ITIRAZI`, 2 onay; büyük tutarda 3), teslimi
+  belirsiz nakit çekme için `NAKIT_COZ` (`VERILMEDI`, 2 onay). Talebi açan yönetim kullanıcısı `--talep-eden`'dir; onaylayanlar başkalarıdır.
+  Talep uygulanınca vaka `KABUL` olur ve iade işlemine bağlanır. Talep reddedilir, süresi dolar, geri çekilir ya da uygulanamazsa (örn. alıcı
+  parayı harcadı: bakiye negatife düşmez) vaka **incelemeye döner**, yönetime bilgi gider ve analist yeniden karar verir.
+- **Nakit çekme sınırı:** teslimi sonuçlanmış (`ALINDI`) çekmenin nakdi ATM'den fiilen çıkmıştır; ledger'dan geri yazılamaz. Böyle bir itiraz
+  **kabul edilemez**, yalnızca reddedilebilir (ATM kaset sayımı ve teslim kaydı gerekir).
+- Her adım (`itiraz_acildi`, `itiraz_incelemede`, `itiraz_reddedildi`, `itiraz_kabul_edildi`, `itiraz_kapandi`, `itiraz_iade_sonuclanmadi`,
+  `itiraz_iptal`) hash zincirine yazılır. Admin'de vakalar salt okunurdur; `itiraz gecikenler` hedef tarihi aşanları gösterir.
 
 ## Ön provizyon (hold) ve kullanılabilir bakiye
 
@@ -1148,8 +1225,8 @@ Yetkililer korunuyordu ama bir yönetici admin'den müşteriye bilinen PIN'li bi
 şöyle kapatıldı:
 
 - **Admin'de Kart salt okunurdur** (ekleme, değiştirme, silme kapalı; PIN hash'i bile görünmez). Müşterinin telefonu da
-  salt okunurdur. Üç talep türü vardır: **Müşteriye kart tanımla**, **Müşteri kartının PIN'ini sıfırla**, **Müşteri
-  telefonunu değiştir** (hepsi 2 onay). Bloke kaldırma zaten talep ile yapılıyordu.
+  salt okunurdur. Dört talep türü vardır: **Müşteriye kart tanımla**, **Müşteri kartının PIN'ini sıfırla**, **Müşteri
+  telefonunu değiştir**, **Müşteri kartını yenile** (hepsi 2 onay; yenileme için "Kart yaşam döngüsü"). Bloke kaldırma zaten talep ile yapılıyordu.
 - **PIN kimse tarafından bilinmez ve gösterilmez:** uygulama anında rastgele üretilir ve **müşterinin kayıtlı
   telefonuna** SMS ile gider (simülasyon; gerçek bankada PIN mailer/HSM). Talep, bildirim kaydı, panel ve log PIN içermez.
 - **Telefon, hesap ele geçirmenin kapısıdır, o yüzden kendisi de maker-checker'dadır:** yeni numara onaylayıcıya
@@ -1176,6 +1253,40 @@ Yetkililer korunuyordu ama bir yönetici admin'den müşteriye bilinen PIN'li bi
   tutarsızken meşrulaştırmayı reddeder, `--zorla` ister ve denetim kaydına işler.
 - **Yükseltme:** Eski (satır listeli) görüntü başlangıç sayılmaz; `seed_demo` ya da `kart_goruntu_al` çalışana kadar kartlar
   zorlanmaz, yani yükseltme müşterileri kilitlemez.
+
+## Kart yaşam döngüsü
+
+Gerçek bankalardaki gibi **koruyucu işlem (bloke) anında ve tek kişiyle, geri alma ağır**:
+
+| Durum | Nasıl olur | Blokesi |
+|---|---|---|
+| `AKTIF` | kart tanımlanınca | |
+| `GECICI_BLOKE` | müşteri istedi (`kart_yasam bildir --neden GECICI`) | mevcut `BLOKE_KALDIR` talebiyle açılır, durum `AKTIF`'e döner |
+| `KAYIP` / `CALINTI` | `kart_yasam bildir --neden KAYIP` ya da `CALINTI` | **hiçbir yolla açılmaz**; müşteri yeni kart alır |
+| `YENILENDI` | `KART_YENILE` talebi onaylanınca | kalıcı iptal |
+
+```powershell
+python manage.py kart_yasam bildir a0a0a001 --neden KAYIP --yapan "Ayse Gorevli" --aciklama "Musteri aradi, cuzdan kayip"
+python manage.py kart_yasam yenile 1 a0a0a0ff --talep-eden yonetim_talep --gerekce "Kayip kart yerine yenisi"
+python manage.py kart_yasam liste --yaklasan 60
+python manage.py kart_yasam negatif
+```
+
+- **Blokaj:** `bloke` alanı true olur, durum yazılır ve hash zincirine `kart_yasam_bloke` (`bloke: true`) düşer. `bloke_butunlugu` beklenen
+  durumu logdan türettiği için veritabanından sessizce kaldırılan blokaj işe yaramaz (kart kapalı kalır, sapma mutabakatta görünür).
+  Açık oturum (token) da anında düşer. Müşterinin kendi telefonuna SMS gider (kart yalnızca son 4 karakterle anılır). Karta ayrılmış
+  çevrimdışı (stand-in) limitler serbest kalır.
+- **Yenileme (`KART_YENILE`, 2 onay, yönetim paneli ya da `kart_yasam yenile`):** talep hiçbir şeyi değiştirmez; onaylanınca yeni kart aynı
+  hesaba tanımlanır, yeni PIN yalnızca müşterinin telefonuna SMS ile gider, eski kart kalıcı iptal olur (`yenileyen_kart` ile bağlanır). Aynı
+  kart iki kez yenilenemez. İptal kartlar hesap başına kart sınırına (`MAKS_KART_SAYISI`) sayılmaz.
+- **Son kullanma:** yeni ve yenilenen kartlar `KART_GECERLILIK_YIL` (varsayılan 3) yıl geçerlidir. Tarih boşsa kart süresizdir (eski kartlar bozulmaz);
+  son günü dahil geçerlidir. Süresi dolan kart girişte ("Kartın süresi dolmuş", PIN sayacına dokunulmaz), açık oturumda ve terminalde reddedilir;
+  terminalde protokol değişmesin diye "bloke" gibi görünür. `liste --yaklasan N` süresi dolacak kartları gösterir.
+- **Negatif liste (stand-in):** çevrimdışı terminal, belgede olsa bile bloke/iptal/süresi dolmuş kartı reddeder ("Çevrimdışı (stand-in) mod"). Listeyi
+  alamamış terminalin blokajdan sonra kabul ettiği çekme yüklenince borçlandırılır (para verildi) ama `bloke_sonrasi_islem`,
+  `iptal_edilmis_kart` ya da `kart_suresi_dolmus` uyarısı alır ve yöneticilere bildirilir.
+- Dürüst sınır: `son_kullanma` alanı kart mührüne girmez; veritabanına doğrudan erişen biri tarihi uzatabilir (blokaj ise logdan türetildiği için
+  korunur). Mührü ve özeti genişletmek, mevcut kartların yeniden mühürlenmesini gerektirir.
 
 ## İmzalı kart (klonlanamayan kimlik, simülasyon)
 
@@ -1508,7 +1619,7 @@ yüzünden para iki kez çıkmaz). `HELLO|2` ile sürüm el sıkışması yapıl
 | `make -C arduino/test` | 51 firmware testi: akışlar, gürültü, fuzz, çerçeve vektörleri, açılış sayacı |
 | `make -C arduino/test sanitize` | Aynı testler ASan + UBSan altında |
 | `make -C arduino/test kapsam` | gcov satır kapsamı (terminal %97, bağlantı %98, çerçeve %100, açılış %100, metin %95) |
-| `python -m unittest discover -s bridge -p "test_*.py"` | 55 köprü testi; derlenmiş C++ firmware'i **gerçek `Oturum`** ile konuşturur |
+| `python -m unittest discover -s bridge -p "test_*.py"` | 59 köprü testi; derlenmiş C++ firmware'i **gerçek `Oturum`** ile konuşturur |
 | `cd backend && python manage.py test banka.test_gomulu_uctan_uca` | Firmware → köprü → Django → veritabanı; gürültülü hat, kaybolan cevap, yeniden başlatma |
 
 `arduino/araclar/avr_derle.sh` Arduino AVR çekirdeği ve gerçek kütüphanelerle ATmega328P için derler. Ölçüm (avr-gcc 7.3,
