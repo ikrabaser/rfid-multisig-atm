@@ -16,7 +16,7 @@ from django.core.management.base import CommandError
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
-from . import baglam, kart_imzasi, ledger, provizyon, services, sms, standin, terminal as terminal_modulu
+from . import baglam, kart_imzasi, ledger, provizyon, services, sms, standin, terminal as terminal_modulu, ucret
 from .hashlog import zinciri_dogrula
 from .models import (Bildirim, Hesap, Islem, Kart, LogKaydi, Provizyon, StandInBelgesi, StandInIslemi, StandInKart)
 from .tests import Yardimci
@@ -209,6 +209,36 @@ class YuklemeTestleri(StandInSunucuYardimcisi, TestCase):
         self.assertEqual(kayit.islem.durum, "BASARISIZ")
         self.assertEqual(self.yenile(self.ali), Decimal("100.00"))                                        # borçlandırılamadı, eksiye düşmedi
         self.assertTrue(Bildirim.objects.filter(olay="standin_uyari", metin__contains="RİSK ÜSTLENİLDİ").exists())
+
+    def test_risk_ustlenilen_nakit_zarar_hesabina_gercek_kayit_olur(self):
+        b = self.belge()
+        Provizyon.objects.filter(tur="STANDIN").update(durum="SERBEST")
+        Hesap.objects.filter(hesap_no="100001").update(bakiye=Decimal("100.00"), acilis_bakiyesi=Decimal("100.00"))
+        kayit, _ = self.yukle(b, tutar="300")
+        self.assertEqual(kayit.durum, "RISK_USTLENILDI")
+        z = Islem.objects.get(tur="ZARAR")
+        self.assertEqual((z.kaynak_islem_id, z.tutar, z.durum), (kayit.islem_id, Decimal("300.00"), "UYGULANDI"))
+        self.assertEqual(sorted((h.hesap.tur, h.yon) for h in z.hareketler.all()), [("KASA", "ALACAK"), ("ZARAR", "BORC")])
+        self.assertEqual(self.yenile(Hesap.objects.get(tur="ZARAR")), Decimal("300.00"))
+        self.assertEqual(self.yenile(self.kasa), Decimal("9999700.00"))                                   # nakit gerçekten çıktı
+        self.assertEqual(self.yenile(self.ali), Decimal("100.00"))                                        # müşteri borçlandırılmadı
+        m = ledger.mutabakat()
+        self.assertTrue(m["saglam"], m)
+        self.assertEqual(m["zarar"], "300.00")
+        self.assertEqual(json.loads(LogKaydi.objects.filter(olay_turu="zarar_kaydi").last().veri)["tutar"], "300.00")
+
+    def test_zarar_kaydi_ayni_islem_icin_bir_kez_yazilir(self):
+        b = self.belge()
+        Provizyon.objects.filter(tur="STANDIN").update(durum="SERBEST")
+        Hesap.objects.filter(hesap_no="100001").update(bakiye=Decimal("100.00"), acilis_bakiyesi=Decimal("100.00"))
+        kayit, _ = self.yukle(b, tutar="300")
+        self.assertIsNone(ucret.zarar_yaz(Islem.objects.get(id=kayit.islem_id), "tekrar"))
+        self.assertEqual(Islem.objects.filter(tur="ZARAR").count(), 1)
+
+    def test_basarili_standin_cekmede_zarar_yazilmaz(self):
+        b = self.belge()
+        self.yukle(b, tutar="300")
+        self.assertFalse(Islem.objects.filter(tur="ZARAR").exists())
 
     def test_gecersiz_tutar_reddedilir(self):
         b = self.belge()
