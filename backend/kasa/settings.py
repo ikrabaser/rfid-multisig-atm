@@ -246,8 +246,13 @@ YONETIM_ONAY_SAYILARI = {
     "NAKIT_COZ_VERILDI": 1, "NAKIT_COZ_IADE": 2,
     # Elle ters kayıt (hatalı/çift işlem, müşteri itirazı): para geri yazılır, iki onay; büyük tutarda üç
     "ELLE_TERS_KAYIT": 2, "ELLE_TERS_KAYIT_BUYUK": 3,
+    # Kart yenileme: yeni kart + PIN çıkar ve eskisi kalıcı iptal edilir, kart tanımlama kadar ağır
+    "KART_YENILE": 2,
 }
 ELLE_TERS_KAYIT_BUYUK_TUTAR = Decimal("50000")     # bu tutar ve üstü elle ters kayıt ELLE_TERS_KAYIT_BUYUK kadar onay ister
+KART_GECERLILIK_YIL = _env_int("KART_GECERLILIK_YIL", 3, 1, 10)   # yeni/yenilenen müşteri kartının geçerlilik süresi (yıl)
+ITIRAZ_GUN = _env_int("ITIRAZ_GUN", 120, 1, 1000)        # bir işleme bu kadar gün geçtikten sonra itiraz açılamaz
+ITIRAZ_SLA_GUN = _env_int("ITIRAZ_SLA_GUN", 30, 1, 365)  # itiraz vakasını sonuçlandırma hedefi (gün); aşılırsa "geciken" sayılır
 MAKS_KART_SAYISI = 3                               # bir hesaba en fazla bu kadar kart tanimlanabilir
 YONETIM_TALEP_SURE_SAAT = 24
 YONETIM_MIN_AKTIF_YETKILI = 4                      # 3 onay + talebi baslatan (kasa acma) icin
@@ -256,6 +261,13 @@ PROVIZYON_GUN = _env_int("PROVIZYON_GUN", 7, 1, 90)   # elle açılan provizyonu
 PROVIZYON_GUN_AZAMI = 90
 ISLEM_SMS_ACIK = _env_bool("ISLEM_SMS_ACIK", True)     # müşterinin kendi telefonuna işlem bildirimi
 ISLEM_SMS_ESIGI = _env_ondalik("ISLEM_SMS_ESIGI", "0")  # bu tutar ve üstündeki işlemler için SMS (0: hepsi)
+# İşlem ücreti (komisyon) tarifesi. Varsayılan KAPALI: açılınca ücret ayrı UCRET işlemi olarak gelir hesabına yazılır.
+UCRET_ACIK = _env_bool("UCRET_ACIK", False)
+UCRET_HAVALE_ORAN = _env_ondalik("UCRET_HAVALE_ORAN", "0.002")        # havale tutarının oranı (0.002 = binde 2)
+UCRET_HAVALE_EN_AZ = _env_ondalik("UCRET_HAVALE_EN_AZ", "2.50")       # havale ücreti alt sınırı
+UCRET_HAVALE_EN_COK = _env_ondalik("UCRET_HAVALE_EN_COK", "50")       # havale ücreti üst sınırı
+UCRET_UCRETSIZ_CEKME = _env_int("UCRET_UCRETSIZ_CEKME", 4, 0, 1000)   # takvim ayında ücretsiz nakit çekme adedi
+UCRET_CEKME = _env_ondalik("UCRET_CEKME", "5")                        # ücretsiz hakkı aşan her çekmenin ücreti
 # Çevrimdışı (stand-in) mod: varsayılan KAPALI. Açılınca sunucu, terminale kısa ömürlü limitli belge verir ve ilgili hesaplarda
 # limit kadar provizyon ayırır (README "Çevrimdışı davranış").
 STANDIN_ACIK = _env_bool("STANDIN_ACIK", False)

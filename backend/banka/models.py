@@ -64,6 +64,8 @@ class Hesap(models.Model):
     class Tur(models.TextChoices):
         MUSTERI = "MUSTERI", "Müşteri hesabı"
         KASA = "KASA", "Banka nakit kasası"
+        GELIR = "GELIR", "Banka gelir hesabı (ücretler)"
+        ZARAR = "ZARAR", "Banka zarar hesabı (üstlenilen risk)"
 
     musteri = models.ForeignKey(Musteri, on_delete=models.PROTECT, related_name="hesaplar")
     hesap_no = models.CharField("Hesap no", max_length=6, unique=True)
@@ -86,8 +88,22 @@ class Hesap(models.Model):
 
 
 class Kart(PinliKimlik):
+    class Durum(models.TextChoices):
+        AKTIF = "AKTIF", "Aktif"
+        GECICI_BLOKE = "GECICI_BLOKE", "Geçici blokaj (müşteri talebi)"
+        KAYIP = "KAYIP", "Kayıp bildirildi"
+        CALINTI = "CALINTI", "Çalıntı bildirildi"
+        YENILENDI = "YENILENDI", "Yenilendi (yerine yeni kart verildi)"
+
     uid = models.CharField("Kart UID", max_length=20, unique=True)
     hesap = models.ForeignKey(Hesap, on_delete=models.PROTECT, related_name="kartlar")
+    durum = models.CharField("Yaşam döngüsü durumu", max_length=12, choices=Durum.choices, default=Durum.AKTIF,
+                             help_text="Yalnızca kart_yasam servisi değiştirir. Kayıp/çalıntı/yenilenmiş kartın blokesi kaldırılamaz.")
+    durum_zamani = models.DateTimeField("Durum zamanı", null=True, blank=True)
+    son_kullanma = models.DateField("Son kullanma tarihi", null=True, blank=True,
+                                    help_text="Boşsa süresiz. Bu günden sonra kart terminalde ve stand-in belgesinde kabul edilmez.")
+    yenileyen_kart = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="yenilediklerim",
+                                       verbose_name="Yerine verilen kart")
     mac = models.CharField(
         "Bütünlük mührü", max_length=64, blank=True, default="",
         help_text="HMAC(anahtar, uid + hesap no + PIN hash özeti). Yalnızca onaylı işlemler üretir; anahtar veritabanında değildir.",
@@ -156,6 +172,9 @@ class Islem(models.Model):
         HAVALE = "HAVALE", "Havale"
         KASA_ACMA = "KASA_ACMA", "Kasa dairesi açma"
         TERS_KAYIT = "TERS_KAYIT", "Ters kayıt"
+        UCRET = "UCRET", "İşlem ücreti"
+        UCRET_IADE = "UCRET_IADE", "Ücret iadesi"
+        ZARAR = "ZARAR", "Zarar kaydı (para verildi, borçlandırılamadı)"
 
     class Teslim(models.TextChoices):
         """Nakit çekmede paranın müşteriye fiilen teslimi (dağıtıcı/sensör olayı)."""
@@ -191,6 +210,10 @@ class Islem(models.Model):
         verbose_name="Ters kaydedilen işlem",
     )
     ters_neden = models.CharField(max_length=20, blank=True, default="")
+    kaynak_islem = models.ForeignKey(
+        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="turevleri",
+        verbose_name="Türetildiği işlem",
+        help_text="Ücret: ücretin alındığı işlem; ücret iadesi: iade edilen ücret; zarar kaydı: borçlandırılamayan işlem")
     risk_skoru = models.PositiveSmallIntegerField("Risk skoru", default=0, help_text="Satır içi risk motoru (risk.py)")
     risk_notu = models.CharField("Risk gerekçesi", max_length=200, blank=True, default="")
     ml_puan = models.PositiveSmallIntegerField(
@@ -223,6 +246,11 @@ class Islem(models.Model):
                 fields=["ters_islem"],
                 condition=models.Q(ters_islem__isnull=False),
                 name="tek_ters_kayit",
+            ),
+            models.UniqueConstraint(
+                fields=["kaynak_islem", "tur"],
+                condition=models.Q(kaynak_islem__isnull=False),
+                name="tek_turev_islem",
             ),
         ]
 
@@ -697,6 +725,7 @@ class YonetimTalebi(models.Model):
         MUSTERI_TELEFON = "MUSTERI_TELEFON", "Müşteri telefonunu değiştir"
         NAKIT_COZ = "NAKIT_COZ", "Belirsiz nakit teslimini sonuçlandır"
         ELLE_TERS_KAYIT = "ELLE_TERS_KAYIT", "Havale/yatırmayı elle ters kaydet"
+        KART_YENILE = "KART_YENILE", "Müşteri kartını yenile (eskisi iptal)"
 
     class Durum(models.TextChoices):
         BEKLIYOR = "BEKLIYOR", "Bekliyor"
@@ -802,3 +831,58 @@ class SimulasyonKosusu(models.Model):
 
     def __str__(self):
         return f"Koşu #{self.id} [{self.durum}]"
+
+
+class Itiraz(models.Model):
+    """Müşterinin bir işleme itirazı (dispute): açılır, incelenir, sonuçlanır. Defter satırı üretmez; kabulde para, mevcut
+    dört göz akışıyla (ELLE_TERS_KAYIT / NAKIT_COZ talebi) geri yazılır ve vaka ancak o talep uygulanınca KABUL olur."""
+
+    class Neden(models.TextChoices):
+        YETKISIZ = "YETKISIZ", "Yetkisiz / tanımadığım işlem"
+        HATALI_TUTAR = "HATALI_TUTAR", "Tutar hatalı"
+        CIFT_ISLEM = "CIFT_ISLEM", "İşlem iki kez yapılmış"
+        PARA_VERILMEDI = "PARA_VERILMEDI", "ATM parayı vermedi"
+        DIGER = "DIGER", "Diğer"
+
+    class Durum(models.TextChoices):
+        ACIK = "ACIK", "Açık (inceleme bekliyor)"
+        INCELEMEDE = "INCELEMEDE", "İncelemede"
+        TERS_BEKLIYOR = "TERS_BEKLIYOR", "Kabul edildi, ters kayıt onayı bekliyor"
+        KABUL = "KABUL", "Kabul edildi (iade yapıldı)"
+        RED = "RED", "Reddedildi"
+        IPTAL = "IPTAL", "Müşteri vazgeçti"
+
+    ACIK_DURUMLAR = ("ACIK", "INCELEMEDE", "TERS_BEKLIYOR")
+
+    islem = models.ForeignKey(Islem, on_delete=models.PROTECT, related_name="itirazlar")
+    hesap = models.ForeignKey(Hesap, on_delete=models.PROTECT, related_name="itirazlar")
+    neden = models.CharField(max_length=16, choices=Neden.choices)
+    aciklama = models.TextField("Müşterinin anlatımı")
+    acan = models.CharField("Vakayı açan", max_length=60)
+    durum = models.CharField(max_length=14, choices=Durum.choices, default=Durum.ACIK)
+    olusturma = models.DateTimeField(auto_now_add=True)
+    son_tarih = models.DateTimeField("Sonuçlandırma hedefi")
+    analist = models.CharField(max_length=60, blank=True, default="")
+    inceleme_zamani = models.DateTimeField(null=True, blank=True)
+    inceleme_notu = models.TextField(blank=True, default="")
+    karar_veren = models.CharField(max_length=60, blank=True, default="")
+    karar_gerekcesi = models.TextField(blank=True, default="")
+    kapanma = models.DateTimeField(null=True, blank=True)
+    talep = models.ForeignKey(YonetimTalebi, on_delete=models.PROTECT, null=True, blank=True, related_name="itirazlar")
+    ters_islem = models.ForeignKey(Islem, on_delete=models.PROTECT, null=True, blank=True, related_name="itiraz_iadeleri")
+
+    class Meta:
+        verbose_name = "İtiraz vakası"
+        verbose_name_plural = "İtiraz vakaları"
+        ordering = ["-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["islem"], condition=models.Q(durum__in=["ACIK", "INCELEMEDE", "TERS_BEKLIYOR"]),
+                                    name="islem_basina_tek_acik_itiraz"),
+        ]
+
+    @property
+    def no(self):
+        return f"IT-{self.id:06d}"
+
+    def __str__(self):
+        return f"{self.no} [{self.durum}] işlem #{self.islem_id}"
