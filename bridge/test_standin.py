@@ -132,6 +132,21 @@ class StandInTestleri(unittest.TestCase):
         self.yol.write_text("{bozuk", encoding="utf-8")
         self.assertIsNone(standin.StandIn(self.yol).belge())
 
+    def test_negatif_listedeki_kart_belgede_olsa_da_reddedilir(self):
+        self.assertTrue(self.s.negatif_kaydet([UID.upper()]))
+        self.assertTrue(self.s.negatif_mi(UID))
+        self.assertIsNone(self.s.kart_dogrula(UID, 2, mac(2)))                    # imza doğru, ama kart iptal/bloke
+        self.assertTrue(self.s.negatif_kaydet([]))                                 # blokesi kalkan kart listeden çıkar
+        self.assertTrue(self.s.kart_dogrula(UID, 2, mac(2)))
+
+    def test_belgedeki_negatif_liste_saklanir_ve_gecersiz_liste_eskisini_bozmaz(self):
+        self.s.belge_kaydet(belge(negatif=["A0A0A0FF", "a0a0a0ee"]))
+        self.assertEqual(self.s.durum["negatif"], ["a0a0a0ee", "a0a0a0ff"])
+        self.assertFalse(self.s.negatif_kaydet("bozuk"))                           # liste değil: son bilinen liste kalır
+        self.assertFalse(self.s.negatif_kaydet(None))
+        yeniden = standin.StandIn(self.yol, simdi=lambda: self.an[0])
+        self.assertTrue(yeniden.negatif_mi("a0a0a0ff"))                            # dosyadan geri yüklenir
+
     def test_plan_tutari(self):
         self.assertEqual(standin.plan_tutari("200x8+100x1"), 1700)
         self.assertIsNone(standin.plan_tutari("abc"))
@@ -169,6 +184,20 @@ class KopruStandInTestleri(unittest.TestCase):
         ham = json.dumps(self.kuyruk())
         self.assertNotIn("1234", ham)                                                             # PIN günlüğe girmez
         self.assertNotIn(token, ham)
+
+    def test_negatif_liste_cevrimdisiyken_de_gecerlidir_ve_sik_sik_istenmez(self):
+        cevap = {"ok": True, "negatif": [UID]}
+        with mock.patch.object(self.kopru, "_post", return_value=cevap) as post:
+            self.kopru._negatif_yenile()
+            self.kopru._negatif_yenile()                                           # aralık dolmadan ikinci istek yok
+        self.assertEqual([c.args[0] for c in post.call_args_list], ["/api/standin/negatif/"])
+        self.assertEqual(self.kopru.isle(f"KART|{UID}|2|{mac(2)}"), "HATA|Sunucu kapali")   # sunucu yok + negatif listede
+
+    def test_negatif_liste_alinamazsa_eskisi_kalir(self):
+        self.kopru.standin.negatif_kaydet([UID])
+        with mock.patch.object(self.kopru, "_post", return_value={"ok": False, "hata": "Sunucu kapali"}):
+            self.kopru._negatif_yenile()
+        self.assertTrue(self.kopru.standin.negatif_mi(UID))
 
     def test_belgede_olmayan_kart_ya_da_imzasiz_kart_kapali_cevabi_alir(self):
         self.assertEqual(self.kopru.isle("KART|a0a0a099|2|" + mac(2)), "HATA|Sunucu kapali")

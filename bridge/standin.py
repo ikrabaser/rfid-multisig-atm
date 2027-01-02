@@ -8,6 +8,8 @@ Bu modül ağ/seri hat bilmez; yalnızca belge, limit ve sayaç kurallarını uy
   * PIN çevrimdışıyken DOĞRULANAMAZ (doğrulayıcı yalnızca sunucuda); girilir ama denetlenmez. Bu yüzden yalnızca imzalı kart ve
     düşük limit geçerlidir. Gerçek çözüm EMV çevrimdışı PIN'dir.
   * Yalnızca nakit çekme, tutar belge katının (10 TL) katı ve limitler içinde. Bakiye çevrimdışı bilinmez.
+  * Negatif liste: sunucu bloke/iptal (kayıp, çalıntı, yenilenmiş)/süresi dolmuş kartları bildirir (belgeyle ve çevrimiçiyken sık sık);
+    listedeki kart belgede olsa bile çevrimdışı REDDEDİLİR. Liste dosyada kalır: sunucu kesilince son bilinen liste geçerlidir.
   * Her çevrimdışı çekme günlüğe ("standin_islem", sonra "standin_teslim") yazılır ve sunucu dönünce yüklenir; sunucu yeniden doğrular.
 Dosyada PIN ve token tutulmaz; belgede kart UID'leri ve doğrulayıcılar vardır (kart anahtarı yok).
 """
@@ -71,10 +73,12 @@ class StandIn:
                 d.setdefault("yerel_no", 0)
                 d.setdefault("islemler", {})
                 d.setdefault("anahtarlar", {})
+                d.setdefault("negatif", [])
                 return d
         except (OSError, ValueError):
             pass
-        return {"belge": None, "kullanim": {"toplam": "0", "kart": {}, "son_sayac": {}}, "yerel_no": 0, "islemler": {}, "anahtarlar": {}}
+        return {"belge": None, "kullanim": {"toplam": "0", "kart": {}, "son_sayac": {}}, "yerel_no": 0, "islemler": {}, "anahtarlar": {},
+                "negatif": []}
 
     def _yaz(self):
         gecici = self.yol.with_suffix(".tmp")
@@ -88,7 +92,22 @@ class StandIn:
         son = dict(self.durum["kullanim"].get("son_sayac", {}))
         self.durum["belge"] = belge
         self.durum["kullanim"] = {"toplam": "0", "kart": {}, "son_sayac": son}
+        if isinstance(belge.get("negatif"), list):
+            self.durum["negatif"] = sorted({str(u).lower() for u in belge["negatif"]})
         self._yaz()
+
+    def negatif_kaydet(self, liste):
+        """Sunucunun güncel negatif listesi (yalnızca geçerli bir liste kabul edilir; son bilinen liste kalır)."""
+        if not isinstance(liste, list):
+            return False
+        yeni = sorted({str(u).lower() for u in liste})
+        if yeni != self.durum.get("negatif"):
+            self.durum["negatif"] = yeni
+            self._yaz()
+        return True
+
+    def negatif_mi(self, uid):
+        return str(uid).lower() in self.durum.get("negatif", [])
 
     def belge(self):
         return self.durum.get("belge")
@@ -120,6 +139,8 @@ class StandIn:
         if not self.gecerli_mi() or not sayac or not mac:
             return None
         b = self.belge()
+        if self.negatif_mi(uid):
+            return None                                   # bloke/iptal/süresi dolmuş: belgede olsa bile çevrimdışı kabul edilmez
         kart = (b.get("kartlar") or {}).get(uid)
         if not kart:
             return None

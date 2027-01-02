@@ -63,6 +63,7 @@ CEVRIMDISI_BEKLEME_SN = 5     # sunucuya ulasilamayinca bu sure boyunca hic dene
 BOSALT_ARALIK_SN = 5
 ZAMAN_ASIMI = (2, 3.5)        # (baglanti, okuma) sn. Arduino'nun bekleme suresinden KISA olmali
 BELGE_DENEME_ARALIK_SN = 60   # stand-in belgesi yenilenemezse en erken bu sure sonra tekrar dene
+NEGATIF_ARALIK_SN = 30         # bloke/iptal kart (negatif) listesi en az bu araliklarla tazelenir (cevrimiciyken)
 TESLIM_ADLARI = {"A": "ALINDI", "H": "ALINMADI", "S": "SIKISTI", "K": "EKSIK"}
 
 
@@ -150,6 +151,7 @@ class Kopru:
     def __init__(self, api, anahtar, ca_dosyasi=None, terminal="ATM-01", kuyruk_yolu=KUYRUK_VARSAYILAN, standin_yolu=None):
         self.api = api.rstrip("/")
         self.standin = StandIn(standin_yolu) if standin_yolu else None   # cevrimdisi (stand-in) mod: yalnizca istenirse
+        self._son_negatif_denemesi = float("-inf")                         # negatif liste en son ne zaman istendi
         self._standin_dolu = False                                        # gunlukte yuklenmemis stand-in satiri var mi
         self._son_belge_denemesi = -BELGE_DENEME_ARALIK_SN
         self.oturum = requests.Session()
@@ -284,6 +286,7 @@ class Kopru:
                 return yerel
             if komut == "KART" and self.standin and not self._cevrimdisi:
                 self._belge_yenile()
+                self._negatif_yenile()
             cevap = self._isle(komut, parca[1:])
             if cevap.startswith("HATA|Sunucu kapali"):
                 self._cevrimdisi_istegi_kaydet(komut, parca[1:])
@@ -307,6 +310,19 @@ class Kopru:
         r = self._post("/api/standin/belge/", {})
         if r.get("ok") and isinstance(r.get("belge"), dict):
             self.standin.belge_kaydet(r["belge"])
+            self._son_negatif_denemesi = time.monotonic()
+
+    def _negatif_yenile(self):
+        """Bloke/iptal kart listesini sunucudan tazeler (çevrimiçiyken, en çok NEGATIF_ARALIK_SN'de bir): çevrimdışı terminal güncel kalır."""
+        if not self.standin or self._kuyruk_dolu or self.standin.belge() is None:
+            return
+        simdi = time.monotonic()
+        if simdi - self._son_negatif_denemesi < NEGATIF_ARALIK_SN:
+            return
+        self._son_negatif_denemesi = simdi
+        r = self._post("/api/standin/negatif/", {})
+        if r.get("ok"):
+            self.standin.negatif_kaydet(r.get("negatif"))
 
     def _standin_cevrimdisi(self, komut, a):
         """Sunucu kapaliyken KART/PIN: belgedeki imzali kart cevrimdisi kabul edilir (PIN dogrulanamaz, bkz. standin.py)."""
